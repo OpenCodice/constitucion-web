@@ -21,6 +21,9 @@ const SIGLAS = {
   morena: "morena",
 };
 const grupoPlano = (g) => SIGLAS[plano(g).trim()] ?? plano(g).trim();
+const SIGLA_DE = { "partido accion nacional": "PAN", "partido revolucionario institucional": "PRI", "partido de la revolucion democratica": "PRD", "partido verde ecologista de mexico": "PVEM", "partido del trabajo": "PT", "movimiento ciudadano": "MC", "partido encuentro social": "PES", morena: "Morena" };
+// La sigla de un grupo, para donde su nombre completo no cabe.
+export const siglaDeGrupo = (g) => SIGLA_DE[grupoPlano(g ?? "")] ?? g ?? "Sin grupo";
 // Los grupos vienen con su nombre («Partido Acción Nacional») o su sigla
 // («PAN»), según la fuente: se comparan ya expandidos.
 const deGrupo = (grupo, pedido) => {

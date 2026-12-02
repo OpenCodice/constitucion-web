@@ -456,6 +456,53 @@ test("mcp: las herramientas devuelven Markdown y los errores con isError", async
   assert.equal((await llamar("leer_articulo", { documento: "cpeum" })).isError, true);
 });
 
+test("reformas_por_anio: las fechas de reforma de las notas, por año", async () => {
+  const r = await api("reformas_por_anio?documento=cpeum");
+  assert.deepEqual(r.anios, [{ anio: 1974, fechas: 1, articulos: 1 }, { anio: 2019, fechas: 1, articulos: 1 }]);
+  assert.equal(r.fechas, 2);
+  assert.match((await llamar("reformas_por_anio", { documento: "cpeum" })).content[0].text, /- 2019: 1 fecha, 1 artículo/);
+  assert.match((await llamar("reformas_por_anio", { documento: "jalisco/constitucion" })).content[0].text, /no anotan ninguna fecha/);
+});
+
+test("mcp: la gráfica solo va a quien declara que muestra vistas", async () => {
+  const mcp = async (cuerpo, sesion) => {
+    const r = await pedir("/mcp", { method: "POST", headers: { "Content-Type": "application/json", ...(sesion ? { "Mcp-Session-Id": sesion } : {}) }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, ...cuerpo }) });
+    return { sesion: r.headers.get("Mcp-Session-Id"), ...(await r.json()) };
+  };
+  const iniciar = (capabilities) => mcp({ method: "initialize", params: { protocolVersion: "2025-06-18", capabilities, clientInfo: { name: "prueba", version: "1" } } });
+  const votacion = { method: "tools/call", params: { name: "votacion", arguments: { id: "sil-1-1" } } };
+
+  assert.equal((await iniciar({})).sesion, null);
+  assert.equal((await mcp(votacion)).result.structuredContent, undefined);
+
+  const { sesion } = await iniciar({ extensions: { "io.modelcontextprotocol/ui": { mimeTypes: ["text/html;profile=mcp-app"] } } });
+  assert.ok(sesion);
+  const lista = (await mcp({ method: "tools/list" }, sesion)).result.tools;
+  assert.deepEqual(lista.filter((h) => h._meta).map((h) => [h.name, h._meta.ui.resourceUri]), HERRAMIENTAS.filter((h) => h.grafica).map((h) => [h.name, "ui://opencodice/grafica"]));
+  const r = (await mcp(votacion, sesion)).result;
+  assert.match(r.content[0].text, /^# Votación `sil-1-1`/);
+  assert.deepEqual(r.structuredContent.grafica.series.map((x) => x.clave), ["a_favor", "en_contra", "ausentes"]);
+  assert.deepEqual(r.structuredContent.grafica.filas, [{ etiqueta: "Morena", valores: [240, 0, 13] }, { etiqueta: "PAN", valores: [0, 70, 2] }]);
+  assert.equal((await mcp({ method: "tools/call", params: { name: "votacion", arguments: { id: "sil-1-1", formato: "json" } } }, sesion)).result.structuredContent, undefined);
+  // Sin cuentas por grupo, una sola barra con las totales.
+  assert.deepEqual((await mcp({ method: "tools/call", params: { name: "votacion", arguments: { id: "sil-2-1" } } }, sesion)).result.structuredContent.grafica.filas, [{ etiqueta: "Total", valores: [120, 8] }]);
+  const porLey = (await mcp({ method: "tools/call", params: { name: "votaciones_por_ley", arguments: {} } }, sesion)).result.structuredContent.grafica;
+  assert.deepEqual(porLey.filas.map((f) => f.valores), [[1, 0]]);
+  const porAnio = (await mcp({ method: "tools/call", params: { name: "reformas_por_anio", arguments: { documento: "cpeum" } } }, sesion)).result.structuredContent.grafica;
+  assert.equal(porAnio.tipo, "columnas");
+  assert.equal(porAnio.filas.length, 2019 - 1974 + 1);
+  assert.deepEqual(porAnio.filas.at(-1), { etiqueta: "2019", valores: [1], detalle: "1 artículo" });
+  assert.equal((await mcp({ method: "tools/call", params: { name: "reformas_por_anio", arguments: { documento: "jalisco/constitucion" } } }, sesion)).result.structuredContent, undefined);
+
+  assert.deepEqual((await mcp({ method: "resources/list" })).result.resources.map((x) => x.uri), ["ui://opencodice/grafica"]);
+  const vista = (await mcp({ method: "resources/read", params: { uri: "ui://opencodice/grafica" } })).result.contents[0];
+  assert.equal(vista.mimeType, "text/html;profile=mcp-app");
+  assert.match(vista.text, /^<!doctype html>[\s\S]*ui\/notifications\/tool-result/);
+  // La vista no carga nada de fuera: el iframe del cliente no lo permite.
+  assert.doesNotMatch(vista.text, /(src|href)=["']https?:|@import|url\(/);
+  assert.equal((await mcp({ method: "resources/read", params: { uri: "ui://otra" } })).error.code, -32002);
+});
+
 test("api: índice, OpenAPI de las mismas herramientas y Markdown por Accept", async () => {
   const i = await api("");
   assert.deepEqual(i.herramientas.map((h) => h.nombre), HERRAMIENTAS.map((h) => h.name));

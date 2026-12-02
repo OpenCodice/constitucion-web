@@ -17,7 +17,8 @@ repos de datos en [github.com/OpenCodice](https://github.com/OpenCodice).
   pequeña por isolate), nunca otro servicio.
   - `herramientas.js`: las herramientas, definidas una vez, cada una con su
     esquema y un `run` que devuelve `datos` (JSON) y `md`: `buscar`, `tema`,
-    `buscar_documentos`, `indice_documento`, `leer_articulo`,
+    `buscar_documentos`, `indice_documento`, `reformas_por_anio` (las fechas
+    de reforma de las notas, contadas por año), `leer_articulo`,
     `historia_articulo`, `detalle_cambio` (la página en Markdown de un cambio
     de la bitácora, por omisión la última reforma), `cambios_recientes` (con
     `documento`, desde cuándo se registra y sus artículos con más reformas),
@@ -33,6 +34,23 @@ repos de datos en [github.com/OpenCodice](https://github.com/OpenCodice).
     que presentó un legislador y las ausencias; cada herramienta acepta ahí
     `formato: "json"` (la API elige por `Accept`). Un
     GET del navegador explica cómo conectarse.
+  - `graficas.js` y `vista.js`: las gráficas, para los clientes MCP que
+    muestran vistas (MCP Apps, extensión `io.modelcontextprotocol/ui`). Una
+    herramienta con `grafica` (`votacion`, `votaciones_por_ley`,
+    `reformas_por_anio`) arma con código fijo, de su propio resultado, una
+    especificación pequeña (`barras` apiladas o `columnas` por año, series y
+    filas) que va en `structuredContent.grafica`; en `tools/list` lleva
+    `_meta.ui.resourceUri` y el recurso `ui://opencodice/grafica` es la única
+    vista: un HTML sin dependencias ni red (el iframe del cliente no la
+    permite) que habla JSON-RPC por postMessage con el cliente, toma de él
+    tema y colores de texto, y dibuja lo que recibe, con su tabla. Ningún
+    modelo interviene. El servidor no guarda estado y las capacidades del
+    cliente solo llegan en `initialize`: al que declara la extensión se le da
+    `Mcp-Session-Id: vistas`, que repite en cada llamada, y solo él recibe
+    `structuredContent` (hay clientes que se lo pasan al modelo en lugar del
+    Markdown). Una gráfica nueva es una función en `graficas.js` y la
+    propiedad `grafica` de su herramienta; un tipo nuevo de gráfica se agrega
+    en `vista.js`.
   - `api.js` → `/api` (lista), `/api/{herramienta}` (GET con parámetros, las
     listas separadas por coma, o POST con JSON; responde JSON o Markdown por
     Accept) y `/openapi.json`, generado de los esquemas.

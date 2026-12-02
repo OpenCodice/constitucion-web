@@ -289,6 +289,52 @@ La historia de cada documento en OpenCodice empieza en su alta. Las reformas ant
 `;
 }
 
+// Las fechas de 1917 de la Constitución son su publicación original, no
+// reformas (la misma regla de `scripts/lib/vida.mjs`).
+const ANTES_DE_REFORMAS = "1918-01-01";
+const NOTA_REFORMAS_POR_ANIO =
+  "Cuenta las fechas de reforma que anotan las notas del texto vigente de cada artículo: una fecha es un día de publicación en el periódico oficial (casi siempre un decreto; dos decretos del mismo día cuentan una vez), y la nota que una reforma posterior sustituyó ya no se cuenta, así que los años lejanos pueden quedar cortos.";
+
+// Cuántas fechas de reforma distintas anotan los artículos en cada año, y
+// cuántos artículos tocaron. Solo los años que tienen alguna.
+export function reformasPorAnio(indice) {
+  const porAnio = new Map();
+  for (const a of indice.articulos) {
+    for (const f of a.reformas_segun_notas ?? []) {
+      if (indice.documento === "cpeum" && f < ANTES_DE_REFORMAS) continue;
+      const y = Number(f.slice(0, 4));
+      if (!porAnio.has(y)) porAnio.set(y, { fechas: new Set(), articulos: new Set() });
+      porAnio.get(y).fechas.add(f);
+      porAnio.get(y).articulos.add(a.clave);
+    }
+  }
+  const anios = [...porAnio].sort((x, y) => x[0] - y[0]).map(([anio, x]) => ({ anio, fechas: x.fechas.size, articulos: x.articulos.size }));
+  const fechas = [...new Set([...porAnio.values()].flatMap((x) => [...x.fechas]))].sort();
+  return {
+    documento: indice.documento,
+    nombre: indice.nombre,
+    articulos: indice.articulos.length,
+    fechas: fechas.length,
+    desde: fechas[0] ?? null,
+    hasta: fechas.at(-1) ?? null,
+    nota: NOTA_REFORMAS_POR_ANIO,
+    bitacora: `${SITIO}/bitacora/${indice.documento}/`,
+    anios,
+  };
+}
+
+export function mdReformasPorAnio(r) {
+  if (!r.anios.length) return `Las notas del texto vigente de ${r.nombre} no anotan ninguna fecha de reforma. Sus cambios registrados: ${r.bitacora}\n`;
+  return `# Reformas por año: ${r.nombre}
+
+${r.fechas === 1 ? "1 fecha de reforma" : `${r.fechas} fechas de reforma`} entre ${r.desde} y ${r.hasta}. ${r.nota}
+
+${r.anios.map((a) => `- ${a.anio}: ${a.fechas === 1 ? "1 fecha" : `${a.fechas} fechas`}, ${a.articulos === 1 ? "1 artículo" : `${a.articulos} artículos`}`).join("\n")}
+
+Todas sus reformas, una por una: ${r.bitacora}
+`;
+}
+
 export function mdIndice(indice) {
   const lineas = [];
   let lugar;

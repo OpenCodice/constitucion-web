@@ -2,7 +2,8 @@
 // expone como tools, la API (`api.js`) como GET/POST /api/{nombre} y
 // `openapi.json` sale de sus esquemas. Cada una devuelve `datos` (JSON) y `md`
 // (lo mismo en Markdown, para un modelo). Todas son de solo lectura y
-// deterministas: leen los archivos del despliegue y nada más.
+// deterministas: leen los archivos del despliegue y nada más. La que tiene
+// `grafica` se puede ver dibujada en los clientes MCP que muestran vistas.
 
 import { SITIO, ErrorDatos, catalogo, json, texto as leerTexto, indiceDe, minimoDe, paginar, pieDePagina } from "./datos.js";
 import {
@@ -20,7 +21,10 @@ import {
   mdArticulo,
   mdHistoria,
   mdIndice,
+  reformasPorAnio,
+  mdReformasPorAnio,
 } from "./ley.js";
+import { graficaVotacion, graficaVotacionesPorLey, graficaReformasPorAnio } from "./graficas.js";
 import { buscar, mdBusqueda, TIPOS_BUSQUEDA } from "./busqueda.js";
 import { tema, mdTema } from "./tema.js";
 import {
@@ -137,6 +141,19 @@ export const HERRAMIENTAS = [
       const d = await documentoOError(env, k);
       const indice = await indiceDe(env, d.documento);
       return { datos: indice, md: mdIndice(indice) };
+    },
+  },
+  {
+    name: "reformas_por_anio",
+    title: "Reformas de una ley por año",
+    description:
+      "Cuántas fechas de reforma tiene una ley en cada año de toda su historia, y cuántos artículos tocaron, según las notas de reforma de su texto vigente. Responde «cuándo se reformó más» sin bajar el índice entero; la respuesta dice cómo se cuenta y qué queda fuera. Cada reforma con su decreto: la bitácora del documento.",
+    inputSchema: { type: "object", properties: { documento }, required: ["documento"] },
+    grafica: graficaReformasPorAnio,
+    async run(env, { documento: k }) {
+      const d = await documentoOError(env, k);
+      const r = reformasPorAnio(await indiceDe(env, d.documento));
+      return { datos: r, md: mdReformasPorAnio(r) };
     },
   },
   {
@@ -327,6 +344,7 @@ export const HERRAMIENTAS = [
         pagina,
       },
     },
+    grafica: graficaVotacionesPorLey,
     async run(env, args) {
       const r = await votacionesPorLey(env, args);
       return { datos: r, md: mdVotacionesPorLey(r) };
@@ -346,6 +364,7 @@ export const HERRAMIENTAS = [
       },
       required: ["id"],
     },
+    grafica: graficaVotacion,
     async run(env, args) {
       const r = await votacion(env, args);
       return { datos: r, md: mdVotacion(r) };
