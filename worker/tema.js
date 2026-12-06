@@ -312,12 +312,12 @@ export async function rutaTema(request, env, prefiereMd) {
   let cuerpo;
   try {
     const r = await tema(env, { texto: q, limite: 5 });
-    if (prefiereMd) return new Response(mdTema(r), { headers: { "Content-Type": "text/markdown; charset=utf-8", Vary: "Accept" } });
+    if (prefiereMd) return new Response(mdTema(r), { headers: { "Content-Type": "text/markdown; charset=utf-8", Vary: "Accept, User-Agent" } });
     cuerpo = htmlTema(r);
   } catch (e) {
     if (!(e instanceof ErrorDatos)) throw e;
     cuerpo = `<p class="aviso">${esc(e.message)}</p>`;
   }
   const html = (await base.text()).replace(MARCA_VALOR, `name="q" value="${esc(q)}"`).replace(MARCA_RESULTADO, cuerpo);
-  return new Response(html, { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "public, max-age=300", Vary: "Accept", "X-Robots-Tag": "noindex" } });
+  return new Response(html, { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "public, max-age=300", Vary: "Accept, User-Agent", "X-Robots-Tag": "noindex" } });
 }

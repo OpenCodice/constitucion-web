@@ -526,6 +526,14 @@ test("negociación: Markdown para quien lo prefiere, HTML para los demás", asyn
   assert.equal(prefiereMarkdown("text/markdown, text/html;q=0.9"), true);
   assert.equal(prefiereMarkdown("text/html,application/xhtml+xml,*/*;q=0.8"), false);
   assert.equal(prefiereMarkdown("text/html;q=1, text/markdown;q=0.5"), false);
+  // Sin preferencia en el Accept decide el cliente: Markdown en la terminal,
+  // HTML para lo demás (un robot de vistas previas necesita las etiquetas).
+  assert.equal(prefiereMarkdown("*/*", "curl/8.7.1"), true);
+  assert.equal(prefiereMarkdown(null, "python-requests/2.32"), true);
+  assert.equal(prefiereMarkdown("*/*", "Slackbot-LinkExpanding 1.0"), false);
+  assert.equal(prefiereMarkdown("*/*", ""), false);
+  assert.equal(prefiereMarkdown("text/html", "curl/8.7.1"), false);
+  assert.equal(await (await pedir("/", { headers: { Accept: "*/*", "User-Agent": "curl/8.7.1" } })).text(), "# OpenCodice\n");
   assert.match(await (await pedir("/bitacora/cpeum/aaaaaaaaaaaa", md)).text(), /^# Reforma/);
   assert.equal(await (await pedir("/", md)).text(), "# OpenCodice\n");
   const html = await pedir("/bitacora/cpeum/aaaaaaaaaaaa", { headers: { Accept: "text/html" } });

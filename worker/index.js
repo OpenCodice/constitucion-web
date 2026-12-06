@@ -20,9 +20,17 @@ import { rutaMcp } from "./mcp.js";
 import { rutaApi, openapi } from "./api.js";
 import { rutaTema } from "./tema.js";
 
+// Clientes de terminal y bibliotecas HTTP: quien los usa va a leer el texto o
+// a procesarlo, no a pintar HTML. Los robots que arman la vista previa de un
+// enlace también mandan `Accept: */*`, pero necesitan el HTML: por eso la
+// lista nombra clientes, en vez de tomar todo lo que no sea un navegador.
+const DE_TERMINAL = /^(curl|wget|httpie|xh|python-requests|python-httpx|python-urllib|aiohttp|go-http-client|node|undici|axios|got|deno|bun)\b/i;
+
 // ¿Prefiere Markdown a HTML? Por los pesos `q` del Accept; sin mención de
-// HTML basta con que pida Markdown.
-export function prefiereMarkdown(accept) {
+// HTML basta con que pida Markdown. Si el Accept no nombra ninguno de los dos
+// (`*/*`, o nada), decide el cliente: Markdown para los de terminal.
+export function prefiereMarkdown(accept, agente = "") {
+  if (!/text\/(html|markdown)/i.test(accept ?? "")) return DE_TERMINAL.test(agente ?? "");
   const pesos = {};
   for (const parte of (accept ?? "").split(",")) {
     const [tipo, ...params] = parte.trim().split(";");
@@ -40,22 +48,24 @@ function gemeloMarkdown(ruta) {
   return null;
 }
 
+const VARIA = "Accept, User-Agent";
+
 async function negociar(request, env, url) {
-  if (prefiereMarkdown(request.headers.get("Accept"))) {
+  if (prefiereMarkdown(request.headers.get("Accept"), request.headers.get("User-Agent"))) {
     if (url.pathname === "/leyes") {
       const cat = await catalogo(env);
-      if (cat) return respuestaMd(request, mdCatalogo(cat));
+      if (cat) return respuestaMd(request, mdCatalogo(cat), 200, { Vary: VARIA });
     }
     const gemelo = gemeloMarkdown(url.pathname);
     if (gemelo) {
       const r = await env.ASSETS.fetch(new Request(new URL(gemelo, url)));
-      if (r.ok) return respuestaMd(request, await r.text(), 200, { "Content-Location": gemelo });
+      if (r.ok) return respuestaMd(request, await r.text(), 200, { "Content-Location": gemelo, Vary: VARIA });
     }
   }
   const r = await env.ASSETS.fetch(request);
   if (r.status === 404) return Response.redirect(new URL("/", url), 302);
   const conVary = new Response(r.body, r);
-  conVary.headers.append("Vary", "Accept");
+  conVary.headers.append("Vary", VARIA);
   return conVary;
 }
 
@@ -76,7 +86,7 @@ export default {
         { status: 410 },
       );
     }
-    if (ruta === "/tema") return rutaTema(request, env, prefiereMarkdown(request.headers.get("Accept")));
+    if (ruta === "/tema") return rutaTema(request, env, prefiereMarkdown(request.headers.get("Accept"), request.headers.get("User-Agent")));
     if (ruta === "/" || ruta === "/leyes" || ruta.startsWith("/bitacora/")) return negociar(request, env, url);
     // Los clientes MCP buscan aquí si hay OAuth; redirigirlos al inicio los
     // confunde. Un 404 dice que el servidor no pide autenticación.

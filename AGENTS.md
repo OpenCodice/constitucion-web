@@ -94,7 +94,9 @@ repos de datos en [github.com/OpenCodice](https://github.com/OpenCodice).
     `congreso/_/{tipo}/f.json` y el índice de la búsqueda, leyendo solo las
     fichas de la página pedida.
   - `index.js` enruta y responde la versión en Markdown de `/` (`llms.txt`),
-    `/leyes` (el catálogo) y la bitácora a quien la prefiere en `Accept`.
+    `/leyes` (el catálogo) y la bitácora a quien la prefiere en `Accept` o, si
+    el `Accept` no nombra HTML ni Markdown, a los clientes de terminal
+    (`curl`, `wget`, bibliotecas HTTP; la lista, en `DE_TERMINAL`).
   - Se prueba en `scripts/agentes.test.mjs` con un despliegue sintético
     armado con las mismas funciones que escriben los archivos.
 - `scripts/lib/corpus.mjs` — escribe `public/ley/` por documento vigente:
