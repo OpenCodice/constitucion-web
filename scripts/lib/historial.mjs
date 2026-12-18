@@ -17,8 +17,13 @@ import { ORG, REPOS, intentar } from "./comun.mjs";
 const DATOS = fileURLToPath(new URL("../../.datos/", import.meta.url));
 
 // `metadatos`: el commit solo cambió la metadata del documento (índices,
-// segmentos, notas de reforma), no el texto de ningún artículo.
-export const TIPOS_DOCUMENTO = ["reforma", "correccion", "alta", "retiro", "metadatos"];
+// segmentos, notas de reforma), no el texto de ningún artículo. `erratas`:
+// una fe de erratas o aclaración publicada en el periódico oficial, que
+// corrige el texto de un decreto anterior.
+export const TIPOS_DOCUMENTO = ["reforma", "erratas", "correccion", "alta", "retiro", "metadatos"];
+// Los tipos que cambian el texto de artículos que el commit enumera: de ellos
+// se lee el texto de antes y después.
+const CON_DIFERENCIA = ["reforma", "erratas", "correccion"];
 const LISTAS = ["Articulos-Adicionados", "Articulos-Modificados", "Articulos-Derogados", "Articulos-Corregidos"];
 
 // ------------------------------------------------------------------ git
@@ -125,6 +130,13 @@ export function dirMetadata(documento) {
 
 const rutaArticulo = (documento, clave) => `${dirArticulos(documento)}${clave}.md`;
 
+// Los transitorios de cada decreto están junto a los artículos, en
+// `transitorios/NNN.md`; null en los corpus que no tienen esa carpeta.
+export function dirTransitorios(documento) {
+  const base = dirArticulos(documento);
+  return base.endsWith("articulos/") ? `${base.slice(0, -"articulos/".length)}transitorios/` : null;
+}
+
 export function esArticulo(ruta, documento) {
   const base = dirArticulos(documento);
   if (!ruta.startsWith(base)) return false;
@@ -144,7 +156,7 @@ function parsearLog(texto, repo) {
   const commits = [];
   for (const registro of texto.split("\x1e")) {
     if (!registro.trim()) continue;
-    const [sha, padre, fecha, titulo, resto] = registro.split("\x1f");
+    const [sha, padre, fecha, titulo, cuerpo, resto] = registro.split("\x1f");
     const trailers = {};
     const archivos = [];
     for (const linea of resto.split("\n")) {
@@ -157,6 +169,11 @@ function parsearLog(texto, repo) {
       if (t) (trailers[t[1]] ??= []).push(t[2].trim());
     }
     const uno = (k) => trailers[k]?.[0] ?? null;
+    const todos = (k) => (trailers[k] ?? []).flatMap(lista);
+    const cuenta = (k) => (/^\d+$/.test(uno(k) ?? "") ? Number(uno(k)) : null);
+    // El primer párrafo del cuerpo, si no es ya el bloque de trailers, es el
+    // título del decreto tal como se publicó.
+    const parrafo = (cuerpo ?? "").trim().split(/\n\s*\n/)[0].replace(/\s+/g, " ").trim();
     commits.push({
       repo,
       // Posición en el log (0 es el más reciente): las fechas de commit
@@ -180,11 +197,31 @@ function parsearLog(texto, repo) {
       sha256: uno("Fuente-Sha256"),
       extractor: uno("Extractor"),
       separacion: uno("Separacion"),
+      // Lo que traen los commits de una línea del tiempo (ver `esLinea`).
+      verificacion: uno("Verificacion"),
+      tituloDecreto: parrafo && !/^[A-Z][A-Za-z0-9-]*: /.test(parrafo) ? parrafo : null,
+      decretos: todos("Decreto"),
+      decretoFuentes: trailers["Decreto-Fuente"] ?? [],
+      decretoSha256: trailers["Decreto-Sha256"] ?? [],
+      transitorios: todos("Transitorios"),
+      transitoriosSinLeer: todos("Transitorios-Sin-Leer"),
+      parrafosSinCotejar: cuenta("Parrafos-Sin-Cotejar"),
+      parrafosCotejoOptico: cuenta("Parrafos-Cotejo-Optico"),
+      parrafosDistintos: cuenta("Parrafos-Distintos-Del-Decreto"),
+      transcripcion: uno("Transcripcion"),
       archivos,
     });
   }
   return commits;
 }
+
+// Un commit de una línea del tiempo: el historial completo de un documento
+// desde su publicación original, un commit por publicación del periódico
+// oficial. Su fecha de git es el día de esa publicación (o el 2 de enero de
+// 1970 si es anterior, porque git no admite fechas más antiguas), no cuándo
+// se registró: su fecha es `Publicacion`. Se reconoce por `Verificacion`, que
+// dice si su texto se extrajo del PDF consolidado o se reconstruyó.
+export const esLinea = (c) => Boolean(c.verificacion);
 
 export const articulosDe = (c) => [...new Set([...c.adicionados, ...c.modificados, ...c.derogados, ...c.corregidos, ...(c.retirados ?? [])])];
 
@@ -228,12 +265,16 @@ async function nombres(dir, rev, repo, commits) {
 
 // ------------------------------------------------------------------ texto
 
-// Texto antes y después de cada artículo que el commit enumera. Las altas y
-// los retiros no se comparan: serían la ley entera.
+// Texto antes y después de cada artículo que el commit enumera, y de los
+// transitorios que agrega o cambia. Las altas y los retiros no se comparan:
+// serían la ley entera.
 async function textos(dir, commits) {
   const pedidos = [];
   for (const c of commits) {
-    if (c.tipo !== "reforma" && c.tipo !== "correccion") continue;
+    if (!c.documento) continue;
+    const base = dirTransitorios(c.documento);
+    if (base) for (const clave of c.transitorios) pedidos.push(`${c.sha}^:${base}${clave}.md`, `${c.sha}:${base}${clave}.md`);
+    if (!CON_DIFERENCIA.includes(c.tipo)) continue;
     for (const clave of articulosDe(c)) {
       const ruta = rutaArticulo(c.documento, clave);
       pedidos.push(`${c.sha}^:${ruta}`, `${c.sha}:${ruta}`);
@@ -242,7 +283,15 @@ async function textos(dir, commits) {
   const blobs = await leerBlobs(dir, pedidos);
   for (const c of commits) {
     c.textos = {};
-    if (c.tipo !== "reforma" && c.tipo !== "correccion") continue;
+    c.textosTransitorios = {};
+    const base = c.documento ? dirTransitorios(c.documento) : null;
+    if (base) {
+      for (const clave of c.transitorios) {
+        const ruta = `${base}${clave}.md`;
+        c.textosTransitorios[clave] = { ruta, antes: blobs.get(`${c.sha}^:${ruta}`) ?? null, despues: blobs.get(`${c.sha}:${ruta}`) ?? null };
+      }
+    }
+    if (!CON_DIFERENCIA.includes(c.tipo)) continue;
     for (const clave of articulosDe(c)) {
       const ruta = rutaArticulo(c.documento, clave);
       c.textos[clave] = { ruta, antes: blobs.get(`${c.sha}^:${ruta}`) ?? null, despues: blobs.get(`${c.sha}:${ruta}`) ?? null };
@@ -294,7 +343,7 @@ async function leerRepo(repo) {
     "--no-merges",
     "--no-renames",
     "--name-status",
-    "--format=%x1e%H%x1f%P%x1f%cI%x1f%s%x1f%(trailers:only,unfold)",
+    "--format=%x1e%H%x1f%P%x1f%cI%x1f%s%x1f%b%x1f%(trailers:only,unfold)",
     rev,
   ]);
   const commits = parsearLog(log.toString("utf8"), repo);
@@ -361,7 +410,7 @@ async function leerHistorico() {
     "--no-merges",
     "--no-renames",
     "--name-status",
-    "--format=%x1e%H%x1f%P%x1f%cI%x1f%s%x1f%(trailers:only,unfold)",
+    "--format=%x1e%H%x1f%P%x1f%cI%x1f%s%x1f%b%x1f%(trailers:only,unfold)",
     ...refs,
   ]);
   const commits = parsearLog(log.toString("utf8"), REPO_HISTORICO).filter((c) => c.documento && c.tipo === "version");

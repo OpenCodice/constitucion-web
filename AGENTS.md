@@ -269,6 +269,35 @@ repos de datos en [github.com/OpenCodice](https://github.com/OpenCodice).
       archivo del despliegue (el Worker admite 20 mil). `cambios.json` las
       publica aparte, en `versiones`. El despliegue no se lanza cuando cambia
       `historico`: las versiones nuevas entran con el siguiente.
+    - Historia completa (línea del tiempo): un documento cuyo historial trae
+      un commit por publicación desde su texto original (la Constitución, de
+      1917 en adelante) se reconoce por sus datos, sin bandera: sus commits
+      llevan el trailer `Verificacion` (`esLinea` en `historial.mjs`; `c.linea`
+      en el cambio y `d.linea` en el documento si su alta lo es). En ellos la
+      fecha de git es el día de la publicación (o 1970-01-02 si es anterior a
+      1970), así que no dice cuándo se registró: `c.dia` es su `Publicacion`,
+      `c.registrado` es `null`, todo se ordena con `cuando(c)` y ninguna
+      página dice «registrado el». Su `alta` es el texto original
+      («Constitución de 1917», no un alta en el registro), `Tipo: erratas`
+      (fe de erratas o aclaración; el nombre es el del título del commit, el
+      único dato que se toma de ahí) lleva diferencia como una reforma y se
+      lista con ellas sin contarse como reforma, y las fechas de reforma de
+      cada artículo (`d.reformasAnteriores`, la cuadrícula, `/ley`, `/leyes`)
+      salen de sus commits de reforma (`reformasDelHistorial`), no de
+      `reformas.json`. La ficha, el `.md` y `cambios.json` de cada cambio
+      llevan el número y el PDF de su decreto (`Decreto`, `Decreto-Fuente`),
+      cómo se verificó (`Verificacion`: `extraido` o `reconstruido`, con los
+      contadores de párrafos y la `Transcripcion`) y sus transitorios
+      (`transitorios/NNN.md`, con su texto o su diferencia). Las versiones de
+      `historico` no se cuelgan (todas son posteriores a su alta), `/ley`
+      publica `historia_completa_desde` y `reformas` en lugar de
+      `reformas_segun_notas`, y `…@{AAAA-MM-DD}` se resuelve con el último
+      commit publicado hasta ese día. El Atom solo lleva sus reformas
+      publicadas en el último año, con un id que no depende del sha. Con dos
+      decretos el mismo día, `vinculos.mjs` liga cada commit solo con el suyo
+      si el título del decreto (el del cuerpo del commit o el que la
+      cronología de la Cámara da a su número) es idéntico al del DOF; si
+      ninguno coincide, quedan todos.
     - `npm test` prueba las clases y páginas con un historial sintético
       (`scripts/bitacora.test.mjs`).
     - `scripts/lib/historial.mjs` clona cada repo de datos `--bare` en

@@ -1,6 +1,7 @@
 // Las reformas de cada artículo de un documento, de las notas de reforma de su
-// texto vigente (metadata/reformas.json: fecha → claves de artículo) y de su
-// índice (articulos.json): la cuadrícula de sus artículos, más oscura según
+// texto vigente (metadata/reformas.json: fecha → claves de artículo) o, si su
+// historial está completo, de sus commits de reforma (bitacora.mjs arma la
+// misma lista), y de su índice (articulos.json): la cuadrícula de sus artículos, más oscura según
 // cuántas reformas anota cada uno, y la línea de vida de los artículos que tocó
 // un cambio, con su reforma resaltada.
 //
@@ -85,17 +86,23 @@ export function htmlCuadricula(vida, { nombre = "el documento", resaltar = new S
 }
 
 // Los más reformados y cuántos nunca: el texto debajo de la cuadrícula.
-export function resumenVida(vida) {
+// `historial`: las reformas salen del historial completo del documento, no
+// de lo que anota su texto.
+export function resumenVida(vida, { historial = false } = {}) {
   const orden = [...vida.articulos].filter((a) => a.fechas.length).sort((a, b) => b.fechas.length - a.fechas.length);
   const mas = orden.slice(0, 3).map((a) => `${esc(a.etiqueta)} (${numero(a.fechas.length)})`);
   const nunca = vida.articulos.filter((a) => !a.fechas.length).length;
   const partes = [];
   if (mas.length) partes.push(`${mas.length === 1 ? "El más reformado" : "Los más reformados"}: ${lista(mas)}.`);
-  partes.push(
-    nunca
-      ? `${plural(nunca, "artículo no anota", "artículos no anotan")} ninguna reforma.`
-      : "Todos sus artículos anotan al menos una reforma.",
-  );
+  if (historial) {
+    partes.push(nunca ? `${plural(nunca, "artículo no se ha", "artículos no se han")} reformado.` : "Todos sus artículos se han reformado al menos una vez.");
+  } else {
+    partes.push(
+      nunca
+        ? `${plural(nunca, "artículo no anota", "artículos no anotan")} ninguna reforma.`
+        : "Todos sus artículos anotan al menos una reforma.",
+    );
+  }
   return partes.join(" ");
 }
 

@@ -246,3 +246,21 @@ test("página: hemiciclo de la votación con votos, en la cadena y en «Cómo vo
   // El detalle ya no repite la miniatura.
   assert.ok(!seccion(html).includes('<figure class="mini">'));
 });
+
+test("vinculosDe: un commit con su número de decreto se liga solo al suyo, por el título idéntico", () => {
+  const cg = congreso();
+  const m = modelo(historial());
+  const reforma = m.cambios.find((c) => c.sha === SHA(3));
+  const de = (extra) => vinculosDe(cg, { ...reforma, ...extra });
+
+  const [suyo, ...otros] = de({ decretos: ["7"], tituloDecreto: "DECRETO por el que se reforma el artículo 4o. de la Ley General de Salud" });
+  assert.equal(suyo.decreto.id, "dof-1");
+  assert.equal(otros.length, 0);
+  assert.equal(suyo.mismoDia, null, "ya distinguido, no hay otro decreto del día que advertir");
+
+  assert.deepEqual(de({ decretos: ["7"], tituloDecreto: "DECRETO que no es ninguno de los dos." }).map((p) => p.decreto.id), ["dof-1", "dof-2"], "sin título idéntico no se elige");
+  assert.deepEqual(de({ decretos: [], tituloDecreto: "Otro decreto del mismo día sobre la LGS." }).map((p) => p.decreto.id), ["dof-1", "dof-2"], "sin número de decreto, como hasta ahora");
+
+  const conCronologia = { ...cg, cronologias: new Map([["lgs", { decretos: [{ numero: 8, titulo: "OTRO decreto del mismo día, sobre la LGS" }] }]]) };
+  assert.deepEqual(vinculosDe(conCronologia, { ...reforma, decretos: ["8"] }).map((p) => p.decreto.id), ["dof-2"], "el título que la Cámara da a ese número");
+});

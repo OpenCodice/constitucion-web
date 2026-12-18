@@ -64,6 +64,11 @@ const filtrosVotaciones = {
 
 const plural = (n, uno, varios) => `${n} ${n === 1 ? uno : varios}`;
 
+// El día de un cambio de cambios.json: cuándo se registró o, si es de un
+// documento con su historia completa (`verificacion`), cuándo se publicó: la
+// fecha de esos commits es la de su publicación, o 1970 si es anterior.
+const diaDe = (c) => (c.verificacion ? (c.publicacion.at(-1) ?? c.fecha.slice(0, 10)) : c.fecha.slice(0, 10));
+
 export const HERRAMIENTAS = [
   {
     name: "buscar",
@@ -135,7 +140,7 @@ export const HERRAMIENTAS = [
   {
     name: "indice_documento",
     title: "Índice de una ley",
-    description: "Los artículos de un documento en orden, agrupados por título y capítulo, con la URL de cada uno, su fuente oficial, sus últimos cambios y, de cada artículo, las fechas de reforma que anotan las notas de su texto (`reformas_segun_notas`): con ellas se ve qué artículos se han reformado más en toda su historia, no solo desde que OpenCodice los registra.",
+    description: "Los artículos de un documento en orden, agrupados por título y capítulo, con la URL de cada uno, su fuente oficial, sus últimos cambios y, de cada artículo, sus fechas de reforma: las de su historial (`reformas`) si el documento lo trae completo desde su publicación original (`historia_completa_desde`), o las que anotan las notas de su texto (`reformas_segun_notas`) si su historial empieza en su alta. Con ellas se ve qué artículos se han reformado más en toda su historia.",
     inputSchema: { type: "object", properties: { documento }, required: ["documento"] },
     async run(env, { documento: k }) {
       const d = await documentoOError(env, k);
@@ -147,7 +152,7 @@ export const HERRAMIENTAS = [
     name: "reformas_por_anio",
     title: "Reformas de una ley por año",
     description:
-      "Cuántas fechas de reforma tiene una ley en cada año de toda su historia, y cuántos artículos tocaron, según las notas de reforma de su texto vigente. Responde «cuándo se reformó más» sin bajar el índice entero; la respuesta dice cómo se cuenta y qué queda fuera. Cada reforma con su decreto: la bitácora del documento.",
+      "Cuántas fechas de reforma tiene una ley en cada año de toda su historia, y cuántos artículos tocaron: de su historial, si está completo desde su publicación original, o de las notas de reforma de su texto vigente (`origen` lo dice). Responde «cuándo se reformó más» sin bajar el índice entero; la respuesta dice cómo se cuenta y qué queda fuera. Cada reforma con su decreto: la bitácora del documento.",
     inputSchema: { type: "object", properties: { documento }, required: ["documento"] },
     grafica: graficaReformasPorAnio,
     async run(env, { documento: k }) {
@@ -159,7 +164,7 @@ export const HERRAMIENTAS = [
   {
     name: "leer_articulo",
     title: "Leer artículos",
-    description: "Texto de uno o varios artículos, tal como se extrajo del PDF oficial (con sus notas de reforma), con su URL para citar, su versión y su fuente. Por omisión el vigente; con `fecha`, el que tenía ese día: en las leyes federales y la Constitución se conservan versiones desde 2006 (reconstruidas de copias archivadas del PDF, no todas las reformas), y la respuesta dice de qué versión es el texto.",
+    description: "Texto de uno o varios artículos, tal como se extrajo del PDF oficial, con su URL para citar, su versión y su fuente. Por omisión el vigente; con `fecha`, el que tenía ese día, según lo que se conserve: de un documento con su historia completa (su catálogo dice `historia_completa_desde`), el texto de cualquier fecha desde su publicación original; de los demás, en las leyes federales y la Constitución, las versiones desde 2006 (reconstruidas de copias archivadas del PDF, no todas las reformas). La respuesta dice de qué versión es el texto.",
     inputSchema: {
       type: "object",
       properties: {
@@ -194,7 +199,7 @@ export const HERRAMIENTAS = [
   {
     name: "historia_articulo",
     title: "Historia de un artículo",
-    description: "Los cambios registrados de un artículo (reformas, correcciones de extracción, alta), con su fecha de publicación, su página en la bitácora y la URL del texto en cada versión; las versiones anteriores a su alta que se conservan en las que cambió (`versiones_anteriores`, desde 2006 en las leyes federales y la Constitución); y las fechas de reforma que anotan las notas de su texto.",
+    description: "Los cambios registrados de un artículo (reformas, fes de erratas, correcciones de extracción, alta o texto original), con su fecha de publicación, su página en la bitácora y la URL del texto en cada versión. Si la historia del documento está completa desde su publicación original (`historia_completa_desde`), son todas sus reformas, cada una con su nivel de verificación; si empieza en su alta, vienen además las versiones anteriores que se conservan en las que cambió (`versiones_anteriores`, desde 2006 en las leyes federales y la Constitución) y las fechas de reforma que anotan las notas de su texto.",
     inputSchema: { type: "object", properties: { documento, articulo: { type: "string" } }, required: ["documento", "articulo"] },
     async run(env, { documento: k, articulo }) {
       const d = await documentoOError(env, k);
@@ -208,7 +213,7 @@ export const HERRAMIENTAS = [
     name: "detalle_cambio",
     title: "Qué cambió en una reforma",
     description:
-      "Un cambio registrado de un documento con todo su detalle: la diferencia del texto de cada artículo (diff por párrafos), su publicación, su fuente y, en las reformas, su proceso legislativo (decreto del DOF, votación de cada cámara, iniciativas y autores). Por omisión, la última reforma del documento.",
+      "Un cambio registrado de un documento con todo su detalle: la diferencia del texto de cada artículo (diff por párrafos), su publicación, su fuente, en las reformas su proceso legislativo (decreto del DOF, votación de cada cámara, iniciativas y autores) y, en un documento con su historia completa, el decreto con su número, cómo se verificó su texto y sus transitorios. Por omisión, la última reforma del documento.",
     inputSchema: {
       type: "object",
       properties: {
@@ -252,13 +257,13 @@ export const HERRAMIENTAS = [
     name: "cambios_recientes",
     title: "Cambios registrados",
     description:
-      "Las reformas (o altas, correcciones y retiros) registradas, de la publicación más reciente a la más antigua, con los artículos que tocaron. Filtra por documento, tipo y fecha. Con `documento` dice además desde cuándo se registra (su alta: lo anterior solo está en las notas de reforma del texto) y qué artículos han cambiado más veces desde entonces.",
+      "Las reformas (o fes de erratas, altas, correcciones y retiros) registradas, de la publicación más reciente a la más antigua, con los artículos que tocaron. Filtra por documento, tipo y fecha. Con `documento` dice además desde cuándo hay registro (su alta: lo anterior solo está en las notas de reforma del texto; o su publicación original, si su historia está completa) y qué artículos han cambiado más veces desde entonces.",
     inputSchema: {
       type: "object",
       properties: {
         documento: { ...documento, description: "Solo los de este documento." },
-        tipo: { type: "string", enum: ["reforma", "correccion", "alta", "retiro", "todos"], description: "Solo de este tipo (reforma si se omite; «todos» para verlos juntos)." },
-        desde: fecha("Registrados desde esta fecha"),
+        tipo: { type: "string", enum: ["reforma", "erratas", "correccion", "alta", "retiro", "todos"], description: "Solo de este tipo (reforma si se omite; «todos» para verlos juntos)." },
+        desde: fecha("Registrados desde esta fecha (publicados, en un documento con su historia completa)"),
         limite: limite(100, 20),
         pagina,
       },
@@ -269,7 +274,7 @@ export const HERRAMIENTAS = [
       const d = k ? await documentoOError(env, k) : null;
       const delDocumento = r.cambios.filter((c) => !c.menor && !c.ajuste_inicial && (!d || c.documento === d.documento));
       const xs = delDocumento
-        .filter((c) => (tipo === "todos" || c.tipo === tipo) && (!desde || c.fecha.slice(0, 10) >= desde))
+        .filter((c) => (tipo === "todos" || c.tipo === tipo) && (!desde || diaDe(c) >= desde))
         .sort((a, b) => (b.publicacion.at(-1) ?? b.fecha).localeCompare(a.publicacion.at(-1) ?? a.fecha));
       const p = paginar(xs, { limite: lim, pagina: pag }, 20, 100);
       // Desde cuándo hay registro de un documento y qué artículos han cambiado
@@ -283,8 +288,9 @@ export const HERRAMIENTAS = [
           for (const a of new Set([...c.articulos_adicionados, ...c.articulos_modificados, ...c.articulos_derogados])) veces.set(a, (veces.get(a) ?? 0) + 1);
         }
         registro = {
-          desde: alta?.fecha.slice(0, 10) ?? null,
+          desde: alta ? diaDe(alta) : null,
           version_del_alta: alta?.publicacion.at(-1) ?? null,
+          historia_completa: Boolean(alta?.verificacion) || undefined,
           reformas: reformas.length,
           articulos_con_mas_reformas: [...veces].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 20).map(([articulo, n]) => ({ articulo, reformas: n })),
         };
@@ -300,11 +306,16 @@ export const HERRAMIENTAS = [
           .map(([v, l]) => `${v} ${l.length > 30 ? `${l.length} artículos` : l.join(", ")}`)
           .join("; ");
         const pub = c.publicacion.length ? `${c.medio ?? ""} ${c.publicacion.join(", ")}`.trim() : `registrado ${c.fecha.slice(0, 10)}`;
-        return `- ${c.nombre} (\`${c.documento}\`) · ${c.tipo} · ${pub}${arts ? ` · ${arts}` : ""} · sha ${c.sha.slice(0, 12)} · ${c.pagina}`;
+        return `- ${c.nombre} (\`${c.documento}\`) · ${c.verificacion ? c.nombre_tipo.toLowerCase() : c.tipo} · ${pub}${arts ? ` · ${arts}` : ""} · sha ${c.sha.slice(0, 12)} · ${c.pagina}`;
       });
-      const nota = registro
-        ? `${d.nombre} se registra desde ${registro.desde ? `su alta, el ${registro.desde}${registro.version_del_alta ? ` (versión publicada el ${registro.version_del_alta})` : ""}` : "su alta"}; ${plural(registro.reformas, "reforma registrada", "reformas registradas")} desde entonces. Las anteriores no están en este registro: se leen en las notas de reforma de cada artículo.${registro.articulos_con_mas_reformas.length ? ` Artículos con más reformas registradas: ${registro.articulos_con_mas_reformas.map((x) => `${x.articulo} (${x.reformas})`).join(", ")}.` : ""}`
-        : "El registro de cada documento empieza en su alta en OpenCodice; las reformas anteriores solo están en las notas de reforma del texto.";
+      const masReformados = registro?.articulos_con_mas_reformas.length
+        ? ` Artículos con más reformas registradas: ${registro.articulos_con_mas_reformas.map((x) => `${x.articulo} (${x.reformas})`).join(", ")}.`
+        : "";
+      const nota = registro?.historia_completa
+        ? `${d.nombre} tiene su historia completa desde su texto original, publicado el ${registro.desde}: ${plural(registro.reformas, "reforma", "reformas")}, cada una un commit con la fecha de su publicación y su nivel de verificación (\`verificacion\`: extraido del PDF consolidado o reconstruido decreto por decreto).${masReformados}`
+        : registro
+          ? `${d.nombre} se registra desde ${registro.desde ? `su alta, el ${registro.desde}${registro.version_del_alta ? ` (versión publicada el ${registro.version_del_alta})` : ""}` : "su alta"}; ${plural(registro.reformas, "reforma registrada", "reformas registradas")} desde entonces. Las anteriores no están en este registro: se leen en las notas de reforma de cada artículo.${masReformados}`
+          : "El registro de cada documento empieza en su alta en OpenCodice y sus reformas anteriores solo están en las notas de reforma del texto, salvo los que traen su historia completa desde su publicación original (sus cambios llevan `verificacion`).";
       const md = `${nota}\n\n${lineas.length ? `${plural(p.total, "cambio", "cambios")}${tipo === "todos" ? "" : ` de tipo ${tipo}`}${p.total > lineas.length ? `, se muestran ${lineas.length}` : ""}.\n\n${lineas.join("\n")}\n${pieDePagina(p)}` : `Ningún cambio${tipo === "todos" ? "" : ` de tipo ${tipo}`} coincide.\n`}`;
       return { datos: { total: p.total, pagina: p.pagina, paginas: p.paginas, registro, cambios: p.elementos }, md };
     },

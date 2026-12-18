@@ -5,7 +5,9 @@
 //
 // Un decreto se liga a un commit de reforma por (Documento, Publicacion) o
 // por el sha que el decreto registra. Solo las reformas se buscan por fecha:
-// la Publicacion de un alta es la versión del PDF, no un decreto.
+// la Publicacion de un alta es la versión del PDF, no un decreto. Si ese día
+// hubo varios decretos sobre el documento y el commit dice cuál es el suyo
+// (`Decreto`), se liga solo ese (ver `propios`).
 
 import { leerCongreso } from "./congreso.mjs";
 
@@ -83,7 +85,7 @@ function iniciativas(m, exp) {
   return [...publicadas, ...sinRegistro].sort((a, b) => (a.fecha ?? "").localeCompare(b.fecha ?? ""));
 }
 
-function proceso(m, decreto, cambio) {
+function proceso(m, decreto, cambio, { propio = false } = {}) {
   const enlace = (decreto.documentos ?? []).find(
     (x) => x.documento === cambio.documento && (cambio.publicaciones.includes(x.publicacion) || (x.commits ?? []).some((c) => c.sha === cambio.sha)),
   );
@@ -100,11 +102,34 @@ function proceso(m, decreto, cambio) {
   return {
     decreto,
     // Varios decretos del mismo día sobre el documento: el commit los trae todos.
-    mismoDia: enlace?.commits_candidatos ? (enlace.decretos_mismo_dia ?? []) : null,
+    mismoDia: enlace?.commits_candidatos && !propio ? (enlace.decretos_mismo_dia ?? []) : null,
     expedientes,
     candidatos: (decreto.candidatos_expediente ?? []).map((c) => ({ ...c, expediente: m.expedientes.get(c.id) ?? null })),
     legislaturas: decreto.legislaturas_estatales ?? null,
   };
+}
+
+const llaveTitulo = (t) =>
+  (t ?? "")
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+
+// De los decretos de un día, los del commit. El DOF no numera sus decretos y
+// el commit trae el número que les da la Cámara de Diputados, así que el
+// puente es el título: el que el commit copia del decreto y el que la
+// cronología de la Cámara da a ese número. Solo cuenta el título idéntico
+// (sin acentos, mayúsculas ni puntuación); si ninguno coincide no se elige, y
+// quedan todos los del día.
+function propios(congreso, cambio, decretos) {
+  const numeros = new Set((cambio.decretos ?? []).map(Number));
+  if (decretos.length < 2 || !numeros.size) return decretos;
+  const deLaCamara = (congreso.cronologias?.get(cambio.documento)?.decretos ?? []).filter((x) => numeros.has(x.numero));
+  const titulos = new Set([cambio.tituloDecreto, ...deLaCamara.map((x) => x.titulo)].map(llaveTitulo).filter(Boolean));
+  const suyos = decretos.filter((d) => titulos.has(llaveTitulo(d.titulo)));
+  return suyos.length ? suyos : decretos;
 }
 
 // Los decretos de un cambio, cada uno con lo que se sabe de su proceso.
@@ -114,7 +139,8 @@ export function vinculosDe(congreso, cambio) {
     ...(cambio.tipo === "reforma" ? cambio.publicaciones.flatMap((p) => congreso.decretosPorPublicacion.get(`${cambio.documento}|${p}`) ?? []) : []),
     ...(congreso.decretosPorSha.get(cambio.sha) ?? []).filter((d) => (d.documentos ?? []).some((x) => x.documento === cambio.documento)),
   ];
-  const unicos = [...new Map(decretos.map((d) => [d.id, d])).values()];
+  const delDia = [...new Map(decretos.map((d) => [d.id, d])).values()];
+  const unicos = propios(congreso, cambio, delDia);
   unicos.sort((a, b) => (a.fecha ?? "").localeCompare(b.fecha ?? "") || a.id.localeCompare(b.id));
-  return unicos.map((d) => proceso(congreso, d, cambio));
+  return unicos.map((d) => proceso(congreso, d, cambio, { propio: unicos.length < delDia.length }));
 }

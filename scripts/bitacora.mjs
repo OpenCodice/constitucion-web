@@ -21,6 +21,11 @@
 // `metadatos`, y una corrección o cambio de metadatos de los primeros días de
 // un documento es un `ajuste` inicial, que se pliega bajo su alta (ver
 // ajustesIniciales).
+//
+// Un documento puede traer su historia completa (una línea del tiempo: un
+// commit por publicación desde su texto original, ver `esLinea`). En esos
+// commits la fecha es la de `Publicacion`, no hay día de registro, y el alta
+// es el texto original, no la entrada al registro.
 
 import {
   tonoMas,
@@ -34,11 +39,12 @@ import {
   lista,
   fechaLarga,
   diaMexico,
+  sumarDias,
   momento,
   tabla,
   documento as paginaHtml,
 } from "./lib/comun.mjs";
-import { TIPOS_DOCUMENTO, DIFERENCIAS_MAX, REPO_HISTORICO, articulosDe, dirMetadata } from "./lib/historial.mjs";
+import { TIPOS_DOCUMENTO, DIFERENCIAS_MAX, REPO_HISTORICO, articulosDe, dirMetadata, esLinea } from "./lib/historial.mjs";
 import { diferenciaArticulo, diferenciaTexto, encabezado } from "./lib/diferencias.mjs";
 import { vinculosDe } from "./lib/vinculos.mjs";
 import { urlVotacion, urlLegislador, urlExpediente, urlSilExpediente } from "./lib/congreso.mjs";
@@ -60,9 +66,14 @@ const EN_LINEA = 8;
 // cambio; los demás se enlazan a GitHub. Una corrección grande toca un centenar.
 
 const REFORMAS_EN_ATOM = 50;
+// De un documento con su historia completa no se sabe cuándo se registró cada
+// reforma: en el Atom solo entran las publicadas en el último año, para que
+// una historia de un siglo no llegue a los lectores como novedad.
+const DIAS_NOVEDAD = 365;
 
 const NOMBRE_TIPO = {
   reforma: "Reforma",
+  erratas: "Fe de erratas",
   correccion: "Corrección de extracción",
   alta: "Alta",
   retiro: "Retiro",
@@ -124,6 +135,33 @@ function etiquetaCorta(clave, texto) {
   return e.replace(/^Art[íi]culo\s+/i, "").replace(/[.\s]+$/, "") || e;
 }
 
+// Cómo se llama la publicación en el título del commit, sin la sigla del
+// documento ni la fecha: «Fe de errata», «Aclaración», «Constitución de 1917».
+function nombreEnTitulo(c, sigla) {
+  const t = (c.titulo ?? "").split(" (")[0].trim();
+  return sigla && t.endsWith(` ${sigla}`) ? t.slice(0, -sigla.length - 1).trim() : t;
+}
+
+// Para ordenar en el tiempo: el momento del commit o, en una línea del
+// tiempo, el día de su publicación.
+const cuando = (c) => (c.linea ? c.dia : c.fecha);
+
+// Las fechas de reforma de un documento con su historia completa, de sus
+// commits de reforma: fecha → artículos, con la forma de reformas.json.
+function reformasDelHistorial(d) {
+  const porFecha = new Map();
+  for (const c of d.cambios) {
+    if (c.tipo !== "reforma") continue;
+    for (const f of c.publicaciones) {
+      if (!porFecha.has(f)) porFecha.set(f, new Set());
+      for (const k of articulosDe(c)) porFecha.get(f).add(k);
+    }
+  }
+  return [...porFecha]
+    .map(([fecha, claves]) => ({ fecha, articulos: claves.size, claves: [...claves].sort() }))
+    .sort((a, b) => a.fecha.localeCompare(b.fecha));
+}
+
 const clavePublicacion = (c) => (c.publicaciones.length ? `${c.documento}|${c.tipo}|${c.publicaciones.join(",")}` : null);
 
 export function modelo(historial) {
@@ -133,11 +171,22 @@ export function modelo(historial) {
     if (!r?.ok) continue;
     for (const c of r.datos.commits) {
       if (!c.documento || !TIPOS_DOCUMENTO.includes(c.tipo)) continue;
+      const linea = esLinea(c);
+      const registrado = linea ? null : diaMexico(c.fecha);
       cambios.push({
         ...c,
         retirados: c.retirados ?? [],
+        decretos: c.decretos ?? [],
+        decretoFuentes: c.decretoFuentes ?? [],
+        decretoSha256: c.decretoSha256 ?? [],
+        transitorios: c.transitorios ?? [],
+        transitoriosSinLeer: c.transitoriosSinLeer ?? [],
         id: c.sha.slice(0, 12),
-        dia: diaMexico(c.fecha),
+        linea,
+        // El día del cambio: cuándo se registró o, en una línea del tiempo,
+        // cuándo se publicó. `registrado` solo existe en el primer caso.
+        dia: registrado ?? c.publicaciones.at(-1) ?? diaMexico(c.fecha),
+        registrado,
         etiquetas: Object.fromEntries(articulosDe(c).map((k) => [k, etiquetaCorta(k, c.textos[k])])),
       });
     }
@@ -162,7 +211,7 @@ export function modelo(historial) {
     const g = grupoDe.get(c) ?? [c];
     c.otros = g.filter((o) => o !== c);
     // El primero en registrarse representa al grupo.
-    c.principal = [...g].sort((a, b) => a.fecha.localeCompare(b.fecha))[0] === c;
+    c.principal = [...g].sort((a, b) => cuando(a).localeCompare(cuando(b)))[0] === c;
   }
 
   const documentos = new Map();
@@ -184,10 +233,18 @@ export function modelo(historial) {
     d.indice ??= historial[c.repo].datos.articulos?.[c.documento] ?? null;
   }
   for (const d of documentos.values()) {
-    d.cambios.sort((a, b) => b.fecha.localeCompare(a.fecha));
+    // Del más reciente al más antiguo; los del mismo momento, en el orden del
+    // log de su repo (dos decretos del mismo día, los commits anteriores a 1970).
+    d.cambios.sort((a, b) => cuando(b).localeCompare(cuando(a)) || (a.repo === b.repo ? a.orden - b.orden : 0));
+    d.linea = d.cambios.some((c) => c.linea && c.tipo === "alta");
+    if (d.linea) d.reformasAnteriores = reformasDelHistorial(d);
     // Retirado si su último cambio en cada repo donde estuvo es un retiro.
     d.retirado = [...d.repos].every((repo) => d.cambios.find((c) => c.repo === repo).tipo === "retiro");
-    for (const c of d.cambios) c.doc = d;
+    for (const c of d.cambios) {
+      c.doc = d;
+      c.original = c.linea && c.tipo === "alta";
+      c.nombrePropio = c.tipo === "erratas" || c.original ? nombreEnTitulo(c, d.sigla) || null : null;
+    }
     ajustesIniciales(d);
     d.vida = vidaDocumento(d.reformasAnteriores, d.indice);
   }
@@ -311,13 +368,22 @@ function resumenCambio(c) {
     const t = partes.join("; ") || (c.tipo === "version" ? "no cambia el texto de ningún artículo" : "solo cambió la metadata");
     return t.charAt(0).toUpperCase() + t.slice(1);
   }
+  if (c.tipo === "erratas") {
+    const claves = articulosDe(c);
+    return claves.length ? `Corrige el texto publicado de ${textoArticulos(c, claves)}` : "No cambia el texto de ningún artículo";
+  }
   if (c.tipo === "correccion" && c.corregidos.length) return `Corrige la lectura de ${textoArticulos(c, c.corregidos)}`;
   if (c.menor) return `Solo cambió la metadata${c.archivosMetadata.length ? `: ${textoArchivos(c)}` : ""}`;
   const n = c.articulosArchivo.filter((a) => a.estado === (c.tipo === "alta" ? "A" : "D")).length;
+  if (c.original) return `Texto original, con ${plural(n, "artículo", "artículos")}`;
   return c.tipo === "alta" ? `Entra con ${plural(n, "artículo", "artículos")}` : `Sale con ${plural(n, "artículo", "artículos")}`;
 }
 
-const etiquetaTipo = (c) => `<span class="tipo t-${c.clase}">${esc(NOMBRE_CLASE[c.clase])}</span>`;
+// El nombre de lo que es el cambio: su clase, salvo una fe de erratas (o
+// aclaración), que lleva el de su título, y el texto original de un documento.
+const nombreClase = (c) => (c.tipo === "erratas" ? (c.nombrePropio ?? NOMBRE_TIPO.erratas) : c.original ? "Texto original" : NOMBRE_CLASE[c.clase]);
+
+const etiquetaTipo = (c) => `<span class="tipo t-${c.clase}">${esc(nombreClase(c))}</span>`;
 
 // Los ajustes iniciales de un alta, en una línea de enlaces.
 function lineaAjustes(c) {
@@ -336,11 +402,12 @@ const medioYFecha = (c) => {
 // Fila de una lista de cambios. `conDocumento` cuando la lista mezcla
 // documentos; `fecha` elige si se muestra la de publicación o la de registro.
 function filaCambio(c, { conDocumento = true, fecha = "registro" } = {}) {
-  const publicada = fechaPublicacion(c) && (fecha === "publicacion" || c.tipo === "reforma");
+  const publicada = fechaPublicacion(c) && (fecha === "publicacion" || c.tipo === "reforma" || c.linea);
   const cuando = publicada ? medioYFecha(c) : `Registrado el <span class="fecha">${fechaLarga(c.dia)}</span>`;
   const extra = [];
-  if (publicada) extra.push(`registrado el <span class="fecha">${fechaLarga(c.dia)}</span>`);
-  else if (fechaPublicacion(c) && c.tipo === "alta") extra.push(`versión ${medioYFecha(c)}`);
+  if (c.decretos.length) extra.push(`${c.tipo === "erratas" ? "del " : ""}${c.decretos.length === 1 ? "decreto" : "decretos"} ${lista(c.decretos.map(esc))}`);
+  if (publicada && c.registrado) extra.push(`registrado el <span class="fecha">${fechaLarga(c.registrado)}</span>`);
+  else if (!publicada && fechaPublicacion(c) && c.tipo === "alta") extra.push(`versión ${medioYFecha(c)}`);
   if (c.doc.repos.size > 1) extra.push(esc(c.repo));
   if (c.otros.length) extra.push(`también en ${lista(c.otros.map((o) => esc(o.repo)))}`);
   return `<li class="cambio">
@@ -518,15 +585,23 @@ const INTRO = `<p>
 
 function indiceReformas(m, generada) {
   const reformas = m.cambios
-    .filter((c) => c.tipo === "reforma" && c.principal)
+    .filter((c) => (c.tipo === "reforma" || c.tipo === "erratas") && c.principal)
     .sort(porPublicacion);
   const porAño = agrupar(reformas, (c) => (fechaPublicacion(c) ?? c.dia).slice(0, 4));
+  const erratas = reformas.some((c) => c.tipo === "erratas");
+  const completos = [...m.documentos.values()].filter((d) => d.linea);
+  const historia = completos.length
+    ? `${completos.length === 1 ? "Un documento tiene" : `${numero(completos.length)} documentos tienen`} su historia completa desde su publicación original
+  (${lista(completos.map((d) => `<a href="${esc(urlDocumento(d.clave))}">${esc(d.nombre)}</a>`))}): cada reforma es un commit, y cada uno dice si su texto se extrajo del PDF
+  de la Cámara de Diputados o se reconstruyó decreto por decreto. La historia de los demás empieza
+  en su alta: de sus reformas anteriores`
+    : `La historia de cada documento empieza en su alta. De las reformas anteriores`;
   const cuerpo = `${INTRO}
 ${pestañas("", cuentas(m))}
 ${avisoFallas(m.fallas)}
 <p>
-  Las reformas, por la fecha en que se publicaron en el Diario Oficial o en el periódico oficial
-  del estado. La historia de cada documento empieza en su alta. De las reformas anteriores
+  Las reformas${erratas ? " y las fes de erratas que las corrigen" : ""}, por la fecha en que se publicaron en el Diario Oficial o en el periódico oficial
+  del estado. ${historia}
   se conoce la fecha y, en las leyes federales desde 2006, las versiones del texto que se conservan,
   en la página de cada documento; de las federales más recientes, su
   <a href="${BASE}/decretos/">decreto</a> con su proceso legislativo.
@@ -549,7 +624,7 @@ ${
 function indicePorMes(m, generada, { ruta, filtro, titulo, h1, texto, descripcion }) {
   const cs = m.cambios
     .filter(filtro)
-    .sort((a, b) => b.fecha.localeCompare(a.fecha));
+    .sort((a, b) => cuando(b).localeCompare(cuando(a)));
   const porMes = agrupar(cs, (c) => c.dia.slice(0, 7));
   const cuerpo = `${INTRO}
 ${pestañas(ruta, cuentas(m))}
@@ -581,6 +656,7 @@ ${ds
     const n = (t) => d.cambios.filter((c) => c.clase === t).length;
     const datos = [
       n("reforma") ? plural(n("reforma"), "reforma", "reformas") : "sin reformas registradas",
+      n("erratas") ? plural(n("erratas"), "fe de erratas", "fes de erratas") : "",
       n("correccion") ? plural(n("correccion"), "corrección", "correcciones") : "",
       d.retirado ? "retirado" : "",
       d.versiones?.length ? `${plural(d.versiones.length, "versión anterior", "versiones anteriores")}, desde ${d.versiones.at(-1).dia.slice(0, 4)}` : "",
@@ -670,7 +746,8 @@ const esSenado = (nombre) => /senad/i.test(nombre ?? "");
 const nombreCamara = (nombre) => (esSenado(nombre) ? "Senado" : nombre);
 
 // Los artículos del documento, uno por cuadro, por número de reformas (de las
-// notas de reforma de su texto vigente) y con borde los de su última reforma.
+// notas de reforma de su texto vigente o, si su historia está completa, de
+// sus commits de reforma) y con borde los de su última reforma.
 // Sin reformas.json no hay figura.
 function seccionCuadricula(d, ultima) {
   if (!d.vida) return "";
@@ -680,8 +757,8 @@ function seccionCuadricula(d, ultima) {
   return `<figure class="ancha ley-articulos" id="articulos-reformas">
 ${htmlCuadricula(d.vida, { nombre: d.nombre, resaltar: tocados, enlace, ancha: true, leyenda: false })}
 <figcaption class="nota">
-  Cada cuadro es un artículo${enlace ? " y lleva a su texto" : ""}. ${tonoMas("M")}, más veces reformado, según las notas de reforma del
-  propio texto.${original} ${resumenVida(d.vida)}${tocados.size ? " Con borde, los que cambió la última reforma." : ""}
+  Cada cuadro es un artículo${enlace ? " y lleva a su texto" : ""}. ${tonoMas("M")}, más veces reformado, ${d.linea ? "según las reformas de su historial." : `según las notas de reforma del
+  propio texto.`}${original} ${resumenVida(d.vida, { historial: d.linea })}${tocados.size ? " Con borde, los que cambió la última reforma." : ""}
 </figcaption>
 </figure>`;
 }
@@ -703,7 +780,7 @@ function seccionUltimaReforma(m, d, u) {
   const publicada = e?.decreto.fecha ?? fechaPublicacion(u);
   const medio = u.medio === "DOF" ? "Diario Oficial" : (u.medio ?? "Publicación");
   if (publicada) pasos.push([publicada, `<strong>${esc(medio)}.</strong> Se publica ${e ? "el decreto" : "la reforma"}.`]);
-  pasos.push([u.dia, "<strong>OpenCodice.</strong> Se registra el cambio, comparado con el documento oficial."]);
+  if (u.registrado) pasos.push([u.registrado, "<strong>OpenCodice.</strong> Se registra el cambio, comparado con el documento oficial."]);
   const enlaces = [
     e?.decreto.url ? `<a href="${esc(e.decreto.url)}">Decreto en el Diario Oficial</a>` : "",
     e?.cad?.expediente?.expediente ? `<a href="${esc(urlExpediente(e.cad.expediente.expediente.id))}">Expediente legislativo</a>` : "",
@@ -777,12 +854,33 @@ function seccionCitar(d, u) {
 <pre><code>${SITIO}/ley/${esc(d.clave)}/${esc(clave)}${u ? `\n${SITIO}/ley/${esc(d.clave)}/${esc(clave)}@${esc(u.id)}` : ""}</code></pre>`;
 }
 
+// Una fuente que es una copia del Internet Archive: la dirección oficial que
+// archiva. Las demás son ya la oficial.
+function origenFuente(url) {
+  const m = /^https?:\/\/web\.archive\.org\/web\/\d+[a-z_]*\/(https?:\/\/.+)$/.exec(url ?? "");
+  return { original: m ? m[1] : url, archivada: Boolean(m) };
+}
+
+// Cuántas versiones de un documento con historia completa salen del PDF
+// consolidado y cuántas se reconstruyeron.
+function textoNiveles(d) {
+  const n = (nivel) => d.cambios.filter((c) => c.verificacion === nivel).length;
+  const partes = [
+    n("extraido") ? `${numero(n("extraido"))} ${n("extraido") === 1 ? "sale" : "salen"} del PDF consolidado de la Cámara de Diputados` : "",
+    n("reconstruido")
+      ? `${numero(n("reconstruido"))} ${n("reconstruido") === 1 ? "se reconstruyó" : "se reconstruyeron"} aplicando cada decreto sobre una transcripción pública, cotejada contra el decreto`
+      : "",
+  ].filter(Boolean);
+  return partes.length ? `De sus versiones, ${lista(partes)}; cada cambio dice su nivel de verificación.` : "";
+}
+
 function paginaDocumento(m, d, generada) {
   const { repo, ruta } = textoVigente(d);
   const n = (t) => d.cambios.filter((c) => c.clase === t).length;
   const resumen = [
     plural(n("reforma"), "reforma", "reformas"),
-    plural(n("correccion"), "corrección de extracción", "correcciones de extracción"),
+    ...(n("erratas") ? [plural(n("erratas"), "fe de erratas", "fes de erratas")] : []),
+    ...(d.linea && !n("correccion") ? [] : [plural(n("correccion"), "corrección de extracción", "correcciones de extracción")]),
   ];
   if (n("metadatos")) resumen.push(plural(n("metadatos"), "cambio de metadatos", "cambios de metadatos"));
   const ajustes =
@@ -807,6 +905,11 @@ function paginaDocumento(m, d, generada) {
         ultima ? ` La última reforma registrada${publicada ? ` se publicó el ${fechaLarga(publicada)}` : ""}: ${resumenCambio(ultima).replace(/^./, (l) => l.toLowerCase())}.` : ""
       }`;
   const fuente = d.cambios.find((c) => c.fuente)?.fuente;
+  const { original: fuenteOriginal, archivada } = origenFuente(fuente);
+  const alta = d.cambios.at(-1);
+  const desde = d.linea
+    ? `Su historial empieza en su texto original, publicado el ${fechaLarga(alta.dia)}, y tiene ${lista(resumen)}. ${textoNiveles(d)}`
+    : `Desde su alta el ${fechaLarga(alta.dia)} se registraron ${lista(resumen)}.`;
   const botones = d.retirado
     ? ""
     : `<p class="botones">
@@ -817,7 +920,7 @@ function paginaDocumento(m, d, generada) {
   const cuerpo = `<div class="ley-intro">
 <p>${vigente}</p>
 <p class="nota">
-  ${fuente ? `Fuente: <a href="${esc(fuente)}">${esc(new URL(fuente).hostname.replace(/^www\./, ""))}</a>. ` : ""}Desde su alta el ${fechaLarga(d.cambios.at(-1).dia)} se registraron ${lista(resumen)}.${ajustes}${
+  ${fuente ? `Fuente: <a href="${esc(fuente)}">${esc(new URL(fuenteOriginal).hostname.replace(/^www\./, ""))}</a>${archivada ? ", en la copia que guarda el Internet Archive" : ""}. ` : ""}${desde}${ajustes}${
     d.versiones?.length ? ` De antes de su alta hay <a href="#versiones">${plural(d.versiones.length, "versión reconstruida", "versiones reconstruidas")}</a>, desde ${fechaLarga(d.versiones.at(-1).dia)}.` : ""
   }
   ${enlaces}
@@ -852,6 +955,73 @@ ${seccionCitar(d, ultima)}`;
 
 // ------------------------------------------------------------------ cambio
 
+// El decreto (o la fe de erratas) que el commit registra: el número que le da
+// la Cámara de Diputados, su título y sus archivos.
+const nombreArchivoUrl = (url) => decodeURIComponent(url.split("/").at(-1) ?? url);
+
+function filasDecreto(c) {
+  const filas = [];
+  if (c.decretos.length || (c.tituloDecreto && c.linea)) {
+    const numeros = c.decretos.length ? `${c.decretos.length === 1 ? "Número" : "Números"} ${lista(c.decretos.map(esc))} en la lista de la Cámara de Diputados` : "";
+    filas.push([c.tipo === "erratas" ? "Decreto que corrige" : "Decreto", [c.tituloDecreto ? esc(c.tituloDecreto) : "", numeros ? `<span class="tenue">${numeros}</span>` : ""].filter(Boolean).join("<br>")]);
+  }
+  if (c.decretoFuentes.length) {
+    filas.push([
+      c.tipo === "reforma" ? "Texto del decreto" : "Texto publicado",
+      c.decretoFuentes.map((u) => `<a href="${esc(u)}">${esc(nombreArchivoUrl(u))}</a>`).join("<br>"),
+    ]);
+  }
+  if (c.decretoSha256.length) filas.push(["SHA-256 del decreto", c.decretoSha256.map((h) => `<code>${esc(h)}</code>`).join("<br>")]);
+  return filas;
+}
+
+// Qué significa cada nivel de `Verificacion` y sus contadores, que cuentan
+// párrafos del texto completo del documento en esa fecha.
+const NIVEL_VERIFICACION = {
+  extraido: ["Extraído", "el texto de ese día sale del PDF consolidado de la Cámara de Diputados"],
+  reconstruido: [
+    "Reconstruido",
+    "no se conserva un PDF consolidado con el texto de ese día (antes de 2006 la Cámara no los publicaba); el texto se armó aplicando cada decreto sobre una transcripción pública, cotejada contra el PDF o el escaneo del decreto",
+  ],
+};
+
+function contadoresVerificacion(c) {
+  return [
+    [c.parrafosSinCotejar, "no se pudo cotejar letra por letra", "no se pudieron cotejar letra por letra"],
+    [c.parrafosCotejoOptico, "se cotejó solo por lectura óptica del escaneo", "se cotejaron solo por lectura óptica del escaneo"],
+    [c.parrafosDistintos, "difiere de lo impreso en su decreto", "difieren de lo impreso en su decreto"],
+  ]
+    .filter(([n]) => n)
+    .map(([n, uno, varios]) => `${plural(n, "párrafo", "párrafos")} ${n === 1 ? uno : varios}`);
+}
+
+function textoVerificacion(c) {
+  const [nombre, explicacion] = NIVEL_VERIFICACION[c.verificacion] ?? [c.verificacion, ""];
+  const cs = contadoresVerificacion(c);
+  const cuenta = cs.length
+    ? `Del texto completo en esa fecha, ${lista(cs)}.`
+    : c.verificacion === "reconstruido" && c.parrafosSinCotejar === 0
+      ? "Ningún párrafo del texto completo en esa fecha quedó sin cotejar."
+      : "";
+  return { nombre, explicacion, cuenta };
+}
+
+function htmlVerificacion(c) {
+  const v = textoVerificacion(c);
+  return `${esc(v.nombre)}${v.explicacion ? ` <span class="tenue">· ${esc(v.explicacion)}</span>` : ""}${v.cuenta ? `<br>${esc(v.cuenta)}` : ""}`;
+}
+
+// «ceyusa/cpeum-decretos@a369bbf86a82» → el repositorio en ese commit.
+function urlTranscripcion(t) {
+  const [repo, ver] = t.split("@");
+  return /^[\w.-]+\/[\w.-]+$/.test(repo) ? `https://github.com/${repo}${ver ? `/tree/${ver}` : ""}` : null;
+}
+
+function htmlTranscripcion(t) {
+  const url = urlTranscripcion(t);
+  return url ? `<a href="${esc(url)}"><code>${esc(t)}</code></a>` : `<code>${esc(t)}</code>`;
+}
+
 function fichaCambio(c) {
   const filas = [];
   const nota = {
@@ -860,7 +1030,12 @@ function fichaCambio(c) {
     ajuste: "ajuste inicial: se afinó la lectura del PDF en los días siguientes a su alta",
   }[c.clase];
   if (c.tipo === "version") return fichaVersion(c);
-  filas.push(["Tipo", `${esc(NOMBRE_TIPO[c.tipo])}${nota ? ` <span class="tenue">· ${nota}</span>` : ""}`]);
+  const notaTipo = c.original
+    ? "el documento como se publicó; de aquí parte su historial"
+    : c.tipo === "erratas"
+      ? `corrección publicada en ${c.medio === "DOF" ? "el Diario Oficial" : "el periódico oficial"} al texto de una publicación anterior`
+      : nota;
+  filas.push(["Tipo", `${esc(c.original || c.tipo === "erratas" ? nombreClase(c) : NOMBRE_TIPO[c.tipo])}${notaTipo ? ` <span class="tenue">· ${notaTipo}</span>` : ""}`]);
   if (c.alta) filas.push(["Ajuste de", `<a href="${esc(urlCambio(c.alta))}">${esc(tituloCambio(c.alta))}</a>`]);
   if (c.ajustes?.length) filas.push(["Ajustes iniciales", `<a href="#ajustes">${plural(c.ajustes.length, "commit", "commits")}</a>`]);
   if (c.publicaciones.length) {
@@ -871,18 +1046,24 @@ function fichaCambio(c) {
           ? "fecha de la versión en la portada del PDF"
           : "";
     filas.push([
-      c.tipo === "alta" ? "Versión" : c.publicaciones.length > 1 ? "Publicaciones" : "Publicación",
+      c.tipo === "alta" && !c.original ? "Versión" : c.publicaciones.length > 1 ? "Publicaciones" : "Publicación",
       `${c.medio ? `${esc(c.medio)}: ` : ""}${lista(c.publicaciones.map((f) => `<span class="fecha">${fechaLarga(f)}</span>`))}${
         origen ? ` <span class="tenue">(${origen})</span>` : ""
       }`,
     ]);
   } else if (c.medio) filas.push(["Medio", esc(c.medio)]);
-  filas.push(["Registrado", momento(c.fecha)]);
-  if (c.fuente) filas.push(["Fuente oficial", `<a href="${esc(c.fuente)}">${esc(c.fuente)}</a>`]);
+  if (c.registrado) filas.push(["Registrado", momento(c.fecha)]);
+  filas.push(...filasDecreto(c));
+  if (c.verificacion) filas.push(["Verificación", htmlVerificacion(c)]);
+  if (c.fuente) filas.push([origenFuente(c.fuente).archivada ? "Copia archivada del PDF" : "Fuente oficial", `<a href="${esc(c.fuente)}">${esc(c.fuente)}</a>`]);
   if (c.sha256) filas.push(["SHA-256 de la fuente", `<code>${esc(c.sha256)}</code>`]);
   if (c.extractor) {
     const [repoExt, ver] = c.extractor.split("@");
     filas.push(["Extractor", `<a href="${esc(`https://github.com/${repoExt}/tree/${ver}`)}"><code>${esc(c.extractor)}</code></a>`]);
+  }
+  if (c.transcripcion) filas.push(["Transcripción", htmlTranscripcion(c.transcripcion)]);
+  if (c.transitorios.length || c.transitoriosSinLeer.length) {
+    filas.push(["Transitorios", `<a href="#transitorios">${plural(c.transitorios.length + c.transitoriosSinLeer.length, "archivo", "archivos")}</a>`]);
   }
   filas.push(["Commit", `<a href="${esc(urlCommit(c))}"><code>${esc(c.repo)}@${esc(c.sha.slice(0, 9))}</code></a>`]);
   if (c.separacion === "no-disponible") {
@@ -1000,6 +1181,52 @@ ${difs}
 ${resto > 0 ? `<p class="aviso">Faltan ${plural(resto, "artículo", "artículos")} más; su diferencia está en <a href="${esc(urlCommit(c))}">el commit</a>.</p>` : ""}`;
 }
 
+// Un archivo de Markdown como párrafos, con sus encabezados en negritas.
+const htmlParrafos = (texto) =>
+  texto
+    .trim()
+    .split(/\n\s*\n/)
+    .map((p) => (/^#{1,6} /.test(p) ? `<p class="enc">${esc(p.replace(/^#{1,6} /, ""))}</p>` : `<p>${esc(p)}</p>`))
+    .join("\n");
+
+// Los transitorios del decreto: los archivos `transitorios/NNN.md` que el
+// commit agrega o cambia (una reforma puede tocar los de un decreto anterior).
+function seccionTransitorios(c) {
+  if (!c.transitorios.length && !c.transitoriosSinLeer.length) return "";
+  const bloques = c.transitorios
+    .map((k) => {
+      const t = c.textosTransitorios?.[k] ?? {};
+      if (!t.ruta) return "";
+      const nuevo = t.antes == null;
+      const enlaces = [
+        !nuevo ? `<a href="${esc(gh(c.repo, `/blob/${c.sha}^/${t.ruta}`))}">antes</a>` : "",
+        t.despues != null ? `<a href="${esc(gh(c.repo, `/blob/${c.sha}/${t.ruta}`))}">${nuevo ? "archivo" : "después"}</a>` : "",
+        `<a href="${esc(gh(c.repo, `/commits/main/${t.ruta}`))}">historial</a>`,
+      ].filter(Boolean);
+      const d = nuevo ? null : diferenciaArticulo(t.antes, t.despues);
+      const cuerpo =
+        t.despues == null
+          ? '<p class="tenue">El archivo no está en este commit.</p>'
+          : nuevo
+            ? `<details class="anteriores"><summary>Ver su texto</summary>\n<div class="dif">\n${htmlParrafos(t.despues)}\n</div></details>`
+            : d.iguales
+              ? '<p class="tenue">Su texto no cambió en este commit.</p>'
+              : `<div class="dif">\n${d.html}\n</div>`;
+      return `<section class="articulo" id="tr-${esc(k)}">
+<h3><code>${esc(t.ruta)}</code> <span class="tipo">${nuevo ? "Agregado" : "Modificado"}</span> <span class="enlaces">${enlaces.join(" · ")}</span></h3>
+${cuerpo}
+</section>`;
+    })
+    .join("\n");
+  const sinLeer = c.transitoriosSinLeer.length
+    ? `<p class="tenue">${c.transitoriosSinLeer.length === 1 ? "Falta leer del decreto el archivo" : "Faltan por leer del decreto los archivos"} ${lista(c.transitoriosSinLeer.map((k) => `<code>${esc(k)}</code>`))}.</p>`
+    : "";
+  return `\n<h2 id="transitorios">Transitorios</h2>
+<p>Los artículos transitorios que trae ${c.original ? "el texto original" : "este decreto"}, y los de decretos anteriores que cambia, van en archivos aparte del articulado.</p>
+${bloques}
+${sinLeer}`;
+}
+
 function vecinos(c) {
   // Tras la versión anterior más reciente sigue el alta del documento.
   const cs = c.tipo === "version" ? [c.doc.cambios.at(-1), ...c.doc.versiones] : c.doc.cambios;
@@ -1007,7 +1234,7 @@ function vecinos(c) {
   const anterior = cs[i + 1];
   const siguiente = cs[i - 1];
   const enlace = (x, flecha) =>
-    x ? `<a href="${esc(urlCambio(x))}">${flecha === "←" ? "← " : ""}${esc(NOMBRE_CLASE[x.clase])}, ${fechaLarga(x.dia)}${flecha === "→" ? " →" : ""}</a>` : "<span></span>";
+    x ? `<a href="${esc(urlCambio(x))}">${flecha === "←" ? "← " : ""}${esc(nombreClase(x))}, ${fechaLarga(x.dia)}${flecha === "→" ? " →" : ""}</a>` : "<span></span>";
   return `<nav class="vecinos" aria-label="Cambios vecinos del documento">${enlace(anterior, "←")}${enlace(siguiente, "→")}</nav>`;
 }
 
@@ -1245,8 +1472,10 @@ ${bloques.join("\n")}`;
   return { cadena, html };
 }
 
-const textoVida = (vida) =>
-  `<p>Cada punto es una reforma que anota el texto vigente en sus notas de reforma${vida.omitidas ? ", sin la publicación original de 1917" : ""}.</p>`;
+const textoVida = (vida, linea = false) =>
+  linea
+    ? "<p>Cada punto es una fecha de reforma de su historial.</p>"
+    : `<p>Cada punto es una reforma que anota el texto vigente en sus notas de reforma${vida.omitidas ? ", sin la publicación original de 1917" : ""}.</p>`;
 
 // Los artículos que no caben en la línea de vida: se nombran si son pocos.
 const NOMBRAR_RESTO = 20;
@@ -1268,19 +1497,21 @@ function seccionVida(c) {
   const svg = htmlLineaVida(d, claves, c.publicaciones, { etiquetas: c.etiquetas, sigla: c.doc.sigla });
   if (!svg) return "";
   return `<h2 id="vida">La vida de estos artículos</h2>
-${textoVida(d)}
+${textoVida(d, c.doc.linea)}
 ${svg}
 ${restoVida(d, claves, c.documento, c.etiquetas)}
 <h3 class="grupo-vida">Dónde están en ${esc(c.doc.sigla ?? c.doc.nombre)}</h3>
 <p>Cada cuadro es un artículo del texto vigente; más oscuro, más reformas. Con borde, los de esta reforma.</p>
 ${htmlCuadricula(d, { nombre: c.doc.nombre, resaltar: new Set(claves) })}
-<p class="tenue">${resumenVida(d)}</p>`;
+<p class="tenue">${resumenVida(d, { historial: c.doc.linea })}</p>`;
 }
 
 function tituloCambio(c) {
   const f = fechaPublicacion(c);
   if (c.tipo === "version") return `Versión del ${fechaLarga(f)}`;
   if (c.tipo === "reforma") return f ? `Reforma del ${fechaLarga(f)}` : `Reforma registrada el ${fechaLarga(c.dia)}`;
+  if (c.tipo === "erratas") return `${nombreClase(c)} del ${fechaLarga(c.dia)}`;
+  if (c.original) return c.nombrePropio ?? `Texto original del ${fechaLarga(c.dia)}`;
   if (c.clase === "ajuste") return `Ajuste inicial del ${fechaLarga(c.dia)}`;
   if (c.clase === "metadatos") return `Cambio de metadatos del ${fechaLarga(c.dia)}`;
   if (c.tipo === "correccion") return `Corrección de extracción del ${fechaLarga(c.dia)}`;
@@ -1305,7 +1536,7 @@ function paginaCambio(c, generada, vinculos) {
 ${proceso.cadena}
 ${proceso.html}
 ${proceso.cadena ? '<h2 id="registro">El registro</h2>\n' : ""}${fichaCambio(c)}
-${seccionArticulos(c)}
+${seccionArticulos(c)}${seccionTransitorios(c)}
 ${seccionVida(c)}
 ${seccionAjustes(c)}
 <h2>En la historia del documento</h2>
@@ -1319,7 +1550,7 @@ ${vecinos(c)}`;
     tarjeta: { etiqueta: c.doc.nombre, detalle: resumen },
     titulo: `${h1} · ${c.doc.sigla ?? c.doc.nombre}`,
     h1,
-    descripcion: `${NOMBRE_CLASE[c.clase]} de ${c.doc.nombre}: ${resumen}`,
+    descripcion: `${nombreClase(c)} de ${c.doc.nombre}: ${resumen}`,
     cuerpo,
     sobre,
     generada,
@@ -1458,13 +1689,18 @@ export function cronologiaDe(cronologia, d) {
   const conPagina = new Map();
   for (const v of d.versiones ?? []) conPagina.set(v.dia, v);
   for (const c of d.cambios) if (c.tipo === "reforma" || c.tipo === "alta") for (const p of c.publicaciones) conPagina.set(p, c);
+  // Si el commit dice el número de su decreto, manda sobre la fecha: dos
+  // decretos del mismo día tienen cada uno su commit.
+  const porNumero = new Map();
+  for (const c of d.cambios) if (c.tipo === "reforma") for (const n of c.decretos) porNumero.set(Number(n), c);
   const filas = [...cronologia.decretos, ...(cronologia.otras ?? [])]
-    .map((x) => ({ ...x, cambio: conPagina.get(x.fecha) ?? null }))
+    .map((x) => ({ ...x, cambio: porNumero.get(x.numero) ?? conPagina.get(x.fecha) ?? null }))
     .sort((a, b) => b.fecha.localeCompare(a.fecha) || (b.numero ?? 0) - (a.numero ?? 0));
   return { ...cronologia, filas };
 }
 
-const paginaDeFecha = (c) => (c.clase === "version" ? "versión del texto" : c.tipo === "alta" ? "alta en el registro" : "reforma registrada");
+const paginaDeFecha = (c) =>
+  c.clase === "version" ? "versión del texto" : c.original ? "texto original" : c.tipo === "alta" ? "alta en el registro" : "reforma registrada";
 const FORMATO_ARCHIVO = { pdf: "PDF", word: "Word", imagen: "imagen del Diario" };
 const fechaBreve = (iso) => new Intl.DateTimeFormat("es-MX", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }).format(new Date(`${iso}T00:00:00Z`));
 
@@ -1588,7 +1824,7 @@ function articulosDecreto(e) {
         : "";
       const svg = vida ? htmlLineaVida(vida, x.claves, [x.publicacion], { sigla: x.doc.sigla }) : "";
       return `${titulo}<p>${plural(x.claves.length, "artículo", "artículos")}, según las notas de reforma de su texto vigente: ${esc(lista(nombres))}.${juntos}</p>
-${svg ? `${textoVida(vida)}\n${svg}\n${restoVida(vida, x.claves, x.clave)}` : ""}
+${svg ? `${textoVida(vida, x.doc.linea)}\n${svg}\n${restoVida(vida, x.claves, x.clave)}` : ""}
 <p class="tenue">Dónde están y cuántas reformas lleva cada artículo: <a href="${esc(urlDocumento(x.clave))}#articulos-reformas">${esc(x.doc.nombre)}</a>.</p>`;
     })
     .join("\n");
@@ -1645,14 +1881,39 @@ ${secciones.join("\n")}`;
 
 // ------------------------------------------------------------------ máquinas
 
+const NOTA_LINEA =
+  " Un cambio con `verificacion` es de un documento con su historia completa (un commit por publicación desde su texto original): su `fecha` es el día de la publicación al mediodía UTC (1970-01-02 si es anterior a 1970), no cuándo se registró, así que su fecha es `publicacion`. `verificacion` es `extraido` (el texto de ese día sale del PDF consolidado de la Cámara de Diputados) o `reconstruido` (no se conserva un PDF consolidado con el texto de ese día: el texto se armó aplicando cada decreto sobre la transcripción de `transcripcion`, cotejada contra el decreto); `parrafos_sin_cotejar`, `parrafos_cotejo_optico` y `parrafos_distintos_del_decreto` cuentan párrafos del texto completo en esa fecha. `decretos` son los números que da la Cámara al decreto; `transitorios`, los archivos de transitorios que el commit agrega o cambia. `tipo` erratas es una fe de erratas o aclaración publicada (`nombre_tipo`), y un `alta` con `verificacion` es el texto original del documento.";
+
+// Lo que solo traen los commits de una línea del tiempo; nada en los demás.
+function datosLinea(c) {
+  if (!c.linea) return {};
+  const base = c.textosTransitorios ?? {};
+  return {
+    nombre_tipo: nombreClase(c),
+    verificacion: c.verificacion,
+    parrafos_sin_cotejar: c.parrafosSinCotejar ?? undefined,
+    parrafos_cotejo_optico: c.parrafosCotejoOptico ?? undefined,
+    parrafos_distintos_del_decreto: c.parrafosDistintos ?? undefined,
+    transcripcion: c.transcripcion ?? undefined,
+    decretos: c.decretos,
+    decreto_titulo: c.tituloDecreto ?? undefined,
+    decreto_fuentes: c.decretoFuentes,
+    decreto_sha256: c.decretoSha256,
+    transitorios: c.transitorios.map((k) => (base[k]?.ruta ? gh(c.repo, `/blob/${c.sha}/${base[k].ruta}`) : k)),
+    transitorios_sin_leer: c.transitoriosSinLeer.length ? c.transitoriosSinLeer : undefined,
+  };
+}
+
 function cambiosJson(m, generada) {
   return JSON.stringify(
     {
       generada,
-      nota: "Cambios a documentos de los repos de datos de OpenCodice, leídos de los trailers de cada commit. Un mismo hecho puede estar en dos repos: comparten Documento, Tipo y Publicacion. menor: solo cambió la metadata (Tipo metadatos, o una corrección sin artículos corregidos). ajuste_inicial: corrección o cambio de metadatos de los primeros días del documento (a lo más 7 días después de su alta en el mismo repo y antes de su primera reforma); alta es el sha del alta al que se pliega.",
+      nota: `Cambios a documentos de los repos de datos de OpenCodice, leídos de los trailers de cada commit. Un mismo hecho puede estar en dos repos: comparten Documento, Tipo y Publicacion. menor: solo cambió la metadata (Tipo metadatos, o una corrección sin artículos corregidos). ajuste_inicial: corrección o cambio de metadatos de los primeros días del documento (a lo más 7 días después de su alta en el mismo repo y antes de su primera reforma); alta es el sha del alta al que se pliega.${
+        m.cambios.some((c) => c.linea) ? NOTA_LINEA : ""
+      }`,
       cambios: m.cambios
         .slice()
-        .sort((a, b) => b.fecha.localeCompare(a.fecha))
+        .sort((a, b) => cuando(b).localeCompare(cuando(a)) || (a.repo === b.repo ? a.orden - b.orden : 0))
         .map((c) => ({
           repo: c.repo,
           sha: c.sha,
@@ -1677,6 +1938,7 @@ function cambiosJson(m, generada) {
           archivos_metadata: c.menor ? c.archivosMetadata.map((a) => a.ruta) : [],
           pagina: `${SITIO}${urlCambio(c)}`,
           commit: urlCommit(c),
+          ...datosLinea(c),
         })),
       nota_versiones: "Versiones anteriores al alta de cada documento, del repositorio historico: texto reconstruido de copias archivadas del PDF oficial, no verificado por la vigilancia. Su llave es (documento, publicacion): las ramas de historico se regeneran y sus sha cambian.",
       versiones: (m.versiones ?? [])
@@ -1703,10 +1965,20 @@ function cambiosJson(m, generada) {
   );
 }
 
+// El momento de una entrada del Atom: cuándo se registró o, en una línea del
+// tiempo, el día de su publicación (su fecha de git puede ser 1970).
+const actualizado = (c) => new Date(c.linea ? `${c.dia}T12:00:00Z` : c.fecha).toISOString();
+
+// El sha de un commit de una línea del tiempo cambia si la cadena se
+// regenera; su entrada se identifica por lo que no cambia.
+const idAtom = (c) =>
+  c.linea ? `tag:constitucion.app,2026:${c.documento}/${c.dia}${c.decretos.length ? `/${c.decretos.join("-")}` : ""}` : `${SITIO}${urlCambio(c)}`;
+
 function atom(m, generada) {
+  const desde = sumarDias(generada.slice(0, 10), -DIAS_NOVEDAD);
   const reformas = m.cambios
-    .filter((c) => c.tipo === "reforma" && c.principal)
-    .sort((a, b) => b.fecha.localeCompare(a.fecha))
+    .filter((c) => c.tipo === "reforma" && c.principal && (!c.linea || c.dia >= desde))
+    .sort((a, b) => cuando(b).localeCompare(cuando(a)))
     .slice(0, REFORMAS_EN_ATOM);
   const x = (s) => esc(s);
   const entradas = reformas
@@ -1714,10 +1986,10 @@ function atom(m, generada) {
       const url = `${SITIO}${urlCambio(c)}`;
       const titulo = `${c.doc.nombre}: ${tituloCambio(c).replace(/^Reforma/, "reforma")}`;
       return `  <entry>
-    <id>${x(url)}</id>
+    <id>${x(idAtom(c))}</id>
     <title>${x(titulo)}</title>
     <link href="${x(url)}" />
-    <updated>${new Date(c.fecha).toISOString()}</updated>
+    <updated>${actualizado(c)}</updated>
     <summary>${x(`${resumenCambio(c).replace(/<[^>]+>/g, "")}.`)}</summary>
   </entry>`;
     })
@@ -1728,7 +2000,7 @@ function atom(m, generada) {
   <title>Reformas — OpenCodice</title>
   <link href="${SITIO}${BASE}/" />
   <link rel="self" href="${SITIO}${BASE}/reformas.xml" />
-  <updated>${reformas[0] ? new Date(reformas[0].fecha).toISOString() : generada}</updated>
+  <updated>${reformas[0] ? actualizado(reformas[0]) : generada}</updated>
 ${entradas}
 </feed>
 `;
@@ -1787,7 +2059,11 @@ export function paginasBitacora(m, generada, vinculos) {
       texto: `<p>
   Un alta es la entrada de un documento: desde ahí empieza su historia. Un retiro es su salida,
   cuando su extracción deja de reproducir fielmente el PDF oficial. Bajo cada alta están sus
-  ajustes iniciales: las correcciones de su lectura en los días siguientes.
+  ajustes iniciales: las correcciones de su lectura en los días siguientes.${
+    m.cambios.some((c) => c.original)
+      ? " El texto original de un documento con su historia completa no es una entrada al registro: es el documento como se publicó, y va con su fecha de publicación."
+      : ""
+  }
 </p>`,
     }),
   );
@@ -1886,7 +2162,16 @@ function mdCambio(c, vinculos) {
       clase: c.clase,
       publicacion: c.publicaciones,
       medio: c.medio,
-      registrado: c.tipo === "version" ? null : c.dia,
+      registrado: c.tipo === "version" ? null : c.registrado,
+      decretos: c.decretos,
+      decreto_fuentes: c.decretoFuentes,
+      decreto_sha256: c.decretoSha256,
+      verificacion: c.verificacion,
+      parrafos_sin_cotejar: c.parrafosSinCotejar,
+      parrafos_cotejo_optico: c.parrafosCotejoOptico,
+      parrafos_distintos_del_decreto: c.parrafosDistintos,
+      transcripcion: c.transcripcion,
+      transitorios: c.transitorios,
       fuente: c.fuente,
       fuente_sha256: c.sha256,
       extractor: c.extractor,
@@ -1904,9 +2189,12 @@ function mdCambio(c, vinculos) {
   }
   if (c.otros.length) partes.push(`El mismo hecho está registrado también en ${c.otros.map((o) => `${o.repo} (${SITIO}${urlCambio(o)}.md)`).join(", ")}.`);
   if (c.alta) partes.push(`Ajuste inicial del alta: ${SITIO}${urlCambio(c.alta)}.md`);
+  if (c.linea) partes.push(mdLinea(c));
   const proceso = mdProceso(c, vinculos);
   if (proceso) partes.push(proceso);
+  const transitorios = mdTransitorios(c);
   if (c.tipo === "alta" || c.tipo === "retiro" || c.primera || !claves.length) {
+    if (transitorios) partes.push(transitorios);
     if (!c.doc.retirado) partes.push(`Índice y texto vigente: ${urlLey(c.documento)}`);
     return `${partes.join("\n\n")}\n`;
   }
@@ -1922,7 +2210,39 @@ ${t ? diferenciaTexto(t.antes, t.despues) : "(sin texto)"}
 \`\`\`\``);
   }
   if (claves.length > mostrados.length) partes.push(`Y ${claves.length - mostrados.length} artículos más, en el commit: ${urlCommit(c)}`);
+  if (transitorios) partes.push(transitorios);
   return `${partes.join("\n\n")}\n`;
+}
+
+// Lo que dice un commit de una línea del tiempo de sí mismo: su decreto y
+// cómo se obtuvo su texto.
+function mdLinea(c) {
+  const v = textoVerificacion(c);
+  const lineas = [];
+  if (c.tituloDecreto) lineas.push(`- ${c.tipo === "reforma" ? "Decreto" : "Publicación"}: ${c.tituloDecreto}`);
+  if (c.decretos.length) {
+    lineas.push(`- ${c.tipo === "erratas" ? "Corrige el decreto con el número" : c.decretos.length === 1 ? "Número" : "Números"}${c.tipo === "erratas" ? "" : " en la lista de la Cámara de Diputados"}: ${c.decretos.join(", ")}`);
+  }
+  for (const u of c.decretoFuentes) lineas.push(`- ${c.tipo === "reforma" ? "Texto del decreto" : "Texto publicado"}: ${u}`);
+  lineas.push(`- Verificación: ${v.nombre.toLowerCase()}${v.explicacion ? ` (${v.explicacion})` : ""}.${v.cuenta ? ` ${v.cuenta}` : ""}`);
+  if (c.transcripcion) lineas.push(`- Transcripción: ${urlTranscripcion(c.transcripcion) ?? c.transcripcion}`);
+  return `## ${c.tipo === "reforma" ? "Decreto y verificación" : "Publicación y verificación"}\n\nLa fecha de este cambio es la de su publicación: en este documento cada commit es una publicación, no un registro.\n\n${lineas.join("\n")}`;
+}
+
+function mdTransitorios(c) {
+  if (!c.transitorios?.length && !c.transitoriosSinLeer?.length) return null;
+  const partes = ["## Transitorios"];
+  for (const k of c.transitorios) {
+    const t = c.textosTransitorios?.[k];
+    if (!t?.ruta) continue;
+    const nuevo = t.antes == null;
+    const archivo = `${gh(c.repo, `/blob/${c.sha}/${t.ruta}`)}`;
+    if (t.despues == null) partes.push(`### ${t.ruta}\n\nNo está en este commit.`);
+    else if (nuevo) partes.push(`### ${t.ruta} (agregado)\n\nArchivo: ${archivo}\n\n${t.despues.trim().replace(/^#{1,6} /gm, "#### ")}`);
+    else partes.push(`### ${t.ruta} (modificado)\n\nArchivo: ${archivo}\n\n\`\`\`\`diff\n${diferenciaTexto(t.antes, t.despues)}\n\`\`\`\``);
+  }
+  if (c.transitoriosSinLeer.length) partes.push(`Faltan por leer del decreto: ${c.transitoriosSinLeer.join(", ")}.`);
+  return partes.join("\n\n");
 }
 
 function mdDocumento(d, cronologia) {
@@ -1936,7 +2256,11 @@ function mdDocumento(d, cronologia) {
   })}
 # ${d.nombre}: historia en OpenCodice
 
-Cada cambio desde su alta, del más reciente al más antiguo. Cada uno tiene su página en Markdown (la URL con \`.md\`) con la diferencia de su texto.
+${
+  d.linea
+    ? `Su historia completa desde su texto original, publicado el ${d.cambios.at(-1).dia}: un commit por publicación (cada reforma y cada fe de erratas), del más reciente al más antiguo. La fecha de cada uno es la de su publicación. Los que no salen del PDF consolidado de la Cámara de Diputados se reconstruyeron aplicando cada decreto; cada página dice su nivel de verificación.`
+    : "Cada cambio desde su alta, del más reciente al más antiguo."
+} Cada uno tiene su página en Markdown (la URL con \`.md\`) con la diferencia de su texto.
 
 ${d.cambios
   .filter((c) => c.clase !== "ajuste")

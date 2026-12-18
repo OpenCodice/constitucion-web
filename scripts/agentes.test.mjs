@@ -55,6 +55,27 @@ const JALISCO = documento("jalisco/constitucion", { nombre: "Constitución de Ja
   ["001", art("1", "El matrimonio es la unión de dos personas.")],
 ]);
 
+// Un documento con su historia completa: cada commit lleva la fecha de su
+// publicación, y las fechas de reforma de cada artículo salen de ellos.
+const sha = (letra) => letra.repeat(40);
+const publicado = (letra, tipo, dia, extra = {}) => ({ sha: sha(letra), tipo, clase: tipo, dia, publicacion: [dia], medio: "DOF", verificacion: "reconstruido", bitacora: `https://constitucion.app/bitacora/original/${letra.repeat(12)}`, ...extra });
+const ORIGINAL = documento("original", { nombre: "Ley con historia completa", sigla: "LHC", ambito: "federal", entidad: null, historia_completa_desde: "1917-02-05" }, [
+  ["001", art("1", "Texto que nunca cambió.")],
+  ["002", art("2", "Texto reformado en 1950 y aclarado en 1951.")],
+  ["003", art("3", "Texto adicionado en 1960.")],
+]);
+ORIGINAL.indice.cambios = [
+  publicado("f", "reforma", "1960-03-01", { decretos: ["2"], verificacion: "extraido" }),
+  publicado("e", "erratas", "1951-01-10", { nombre: "Aclaración", decretos: ["1"] }),
+  publicado("d", "reforma", "1950-12-20", { decretos: ["1"] }),
+  publicado("c", "alta", "1917-02-05"),
+];
+ORIGINAL.indice.articulos = ORIGINAL.indice.articulos.map(({ reformas_segun_notas, ...a }) => ({
+  ...a,
+  cambios: { "001": [3], "002": [1, 2, 3], "003": [0] }[a.clave],
+  reformas: { "001": [], "002": ["1950-12-20"], "003": ["1960-03-01"] }[a.clave],
+}));
+
 const VOTACIONES = [
   {
     id: "sil-1-1", fecha: "2026-09-22", camara: "Cámara de Diputados", asunto: "Reforma constitucional en materia de nacionalidad", resultado: "Aprobado en lo general", en_lo_general: true,
@@ -117,7 +138,7 @@ const ANTERIORES = {
 };
 
 const ARCHIVOS = new Map();
-for (const d of [CPEUM, JALISCO]) for (const [ruta, contenido] of archivosDocumento(d)) ARCHIVOS.set(`/${ruta}`, contenido);
+for (const d of [CPEUM, JALISCO, ORIGINAL]) for (const [ruta, contenido] of archivosDocumento(d)) ARCHIVOS.set(`/${ruta}`, contenido);
 for (const [ruta, contenido] of archivosAnteriores("cpeum", ANTERIORES)) ARCHIVOS.set(`/${ruta}`, contenido);
 ARCHIVOS.set("/bitacora/cpeum/v2019-06-06.md", "# Versión del 6 de junio de 2019\n");
 const busqueda = indiceBusqueda([
@@ -129,7 +150,7 @@ for (const archivos of [busqueda.archivos, archivosVotos(MODELO, VOTACIONES), fi
   for (const [ruta, contenido] of archivos) ARCHIVOS.set(`/${ruta}`, contenido);
 }
 for (const [ruta, contenido] of Object.entries({
-  "/ley/catalogo.json": JSON.stringify({ documentos: [CPEUM, JALISCO].map(fichaCatalogo) }),
+  "/ley/catalogo.json": JSON.stringify({ documentos: [CPEUM, JALISCO, ORIGINAL].map(fichaCatalogo) }),
   "/congreso/votaciones.json": JSON.stringify({ nota: "nota", votaciones: VOTACIONES }),
   "/congreso/legisladores.json": JSON.stringify({ nota: "nota", legisladores: LEGISLADORES }),
   "/llms.txt": "# OpenCodice\n",
@@ -141,6 +162,7 @@ for (const [ruta, contenido] of Object.entries({
     cambios: [
       { documento: "cpeum", nombre: "CPEUM", tipo: "reforma", menor: false, ajuste_inicial: false, sha: SHA_REFORMA, fecha: "2026-11-15T00:00:00Z", publicacion: ["2026-10-07"], medio: "DOF", articulos_adicionados: [], articulos_modificados: ["004"], articulos_derogados: [], articulos_corregidos: [], pagina: "https://constitucion.app/bitacora/cpeum/aaaaaaaaaaaa" },
       { documento: "cpeum", nombre: "CPEUM", tipo: "alta", menor: false, ajuste_inicial: false, sha: SHA_ALTA, fecha: "2026-06-09T00:00:00Z", publicacion: ["2026-06-02"], medio: "DOF", articulos_adicionados: [], articulos_modificados: [], articulos_derogados: [], articulos_corregidos: [], pagina: "https://constitucion.app/bitacora/cpeum/bbbbbbbbbbbb" },
+      ...ORIGINAL.indice.cambios.map((c) => ({ documento: "original", nombre: "LHC", tipo: c.tipo, nombre_tipo: c.nombre, menor: false, ajuste_inicial: false, sha: c.sha, fecha: `${c.dia < "1970-01-02" ? "1970-01-02" : c.dia}T12:00:00Z`, publicacion: c.publicacion, medio: "DOF", verificacion: c.verificacion, decretos: c.decretos ?? [], articulos_adicionados: [], articulos_modificados: ["002"], articulos_derogados: [], articulos_corregidos: [], pagina: c.bitacora })),
     ],
   }),
 })) ARCHIVOS.set(ruta, contenido);
@@ -679,4 +701,41 @@ test("asuntos por tema del SIL: una lista cerrada, sin depender de las palabras 
   assert.match((await no.json()).error, /Los temas: Derechos Humanos\./);
   const t = await api("tema?texto=nacionalidad");
   assert.deepEqual(t.asuntos.find((a) => a.tipo === "iniciativa").por_tema_sil, { "Derechos Humanos": 1 });
+});
+
+test("historia completa: el texto de cualquier fecha sale de sus commits, con erratas y sin versiones anteriores", async () => {
+  const en = async (ruta) => (await pedir(`/ley/original/${ruta}.json`)).json();
+  const de1950 = await en("2@1950-12-31");
+  assert.deepEqual([de1950.origen, de1950.version, de1950.commit, de1950.verificacion], ["commit", "1950-12-20", sha("d"), "reconstruido"], "la errata de 1951 también cambió el texto");
+  assert.equal((await en("2@1955-06-01")).origen, "vigente");
+  assert.equal((await en("2@1930-01-01")).version, "1917-02-05");
+  assert.equal((await en("2@1961-01-01")).origen, "vigente");
+  assert.equal((await en("1@1917-02-05")).origen, "vigente", "sin cambios posteriores, el vigente es el original");
+  assert.equal((await pedir("/ley/original/2@1950-12-31", md)).status, 302);
+  const aun = await pedir("/ley/original/3@1955-01-01", md);
+  assert.equal(aun.status, 404);
+  assert.match(await aun.text(), /aún no existía/);
+  const antes = await pedir("/ley/original/2@1900-01-01", md);
+  assert.equal(antes.status, 404);
+  assert.match(await antes.text(), /empieza con su publicación original, el 1917-02-05/);
+
+  const h = await api("historia_articulo?documento=original&articulo=2");
+  assert.deepEqual(h.reformas, ["1950-12-20"]);
+  assert.equal(h.historia_completa_desde, "1917-02-05");
+  assert.ok(!("reformas_segun_notas" in h) || h.reformas_segun_notas == null);
+  const historia = await (await pedir("/ley/original/2/historia", md)).text();
+  assert.match(historia, /1951-01-10 · Aclaración \(DOF, del decreto 1, texto reconstruido decreto por decreto\)/);
+  assert.match(historia, /historia completa desde su texto original, publicado el 1917-02-05/);
+  assert.ok(!/Versiones anteriores a su alta|según las notas|empieza en su alta/.test(historia));
+
+  const indice = await (await pedir("/ley/original", md)).text();
+  assert.ok(indice.includes("## Artículos con más reformas\n") && !indice.includes("según las notas de su texto"));
+  const porAnio = await (await pedir("/api/reformas_por_anio?documento=original", md)).text();
+  assert.match(porAnio, /2 fechas de reforma entre 1950-12-20 y 1960-03-01\. Cuenta las reformas del historial/);
+  assert.match(await (await pedir("/api/reformas_por_anio?documento=cpeum", md)).text(), /notas/, "los demás documentos siguen contando sus notas");
+
+  const r = await api("cambios_recientes?documento=original&tipo=erratas");
+  assert.deepEqual(r.cambios.map((c) => c.tipo), ["erratas"]);
+  assert.equal(r.registro.historia_completa, true);
+  assert.equal(r.registro.desde, "1917-02-05");
 });

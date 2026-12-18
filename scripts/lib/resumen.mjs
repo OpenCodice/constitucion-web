@@ -95,6 +95,7 @@ export const insignia = ({ clase, veredicto }) => `<span class="insignia ${clase
 // demás commits son mantenimiento de los propios repositorios.
 const TIPOS = [
   [/^Reforma\b/, "reforma"],
+  [/^(Fe de erratas?|Aclaración)\b/, "erratas"],
   [/^Alta\b/, "alta"],
   [/^Corrección de extracción\b.*: solo metadata$/, "metadatos"],
   [/^Corrección de extracción\b/, "correccion"],
@@ -105,6 +106,7 @@ const TIPOS = [
 
 const NOMBRES = {
   reforma: "Reforma",
+  erratas: "Fe de erratas",
   alta: "Alta",
   correccion: "Corrección de extracción",
   retiro: "Retiro",
@@ -120,6 +122,14 @@ const shaDe = (url) => /\/commit\/([0-9a-f]{40})/.exec(url ?? "")?.[1] ?? null;
 function tipoCommit(c, clases) {
   const clave = clases?.get(shaDe(c.url)) ?? TIPOS.find(([re]) => re.test(c.titulo ?? ""))?.[1];
   return clave ? { clave, nombre: NOMBRES[clave] } : null;
+}
+
+// El día de publicación de un commit de una línea del tiempo, o null. Esos
+// commits llevan por fecha el día de su publicación al mediodía UTC, que es
+// también la del título: su fecha no dice cuándo se incorporó.
+export function publicadoEl(c) {
+  const dia = /\((?:DOF|P\.O\.) (\d{4}-\d{2}-\d{2})\)/.exec(c.titulo ?? "")?.[1];
+  return dia && new Date(c.fecha).toISOString() === `${dia}T12:00:00.000Z` ? dia : null;
 }
 
 // Cambios publicados en los repos de datos, del más reciente al más antiguo.

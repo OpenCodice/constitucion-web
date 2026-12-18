@@ -141,11 +141,14 @@ export function mdArticulo(minimo, a) {
 // ------------------------------------------------------------------ a una fecha
 
 export const ES_FECHA = /^\d{4}-\d{2}-\d{2}$/;
+// Los cambios que publica el periódico oficial: después de uno, el texto es otro.
+const CAMBIAN_LA_LEY = ["reforma", "erratas"];
 const NOTA_ANTERIOR =
   "Versión anterior al alta del documento en OpenCodice, reconstruida de una copia archivada del PDF oficial; no pasó por la verificación de cada reforma nueva. Solo se conservan algunas versiones: entre `version` y la fecha pedida puede haber reformas de las que no hay copia.";
 
-// La versión con que se dio de alta el documento: de ahí en adelante su
-// historia está en sus cambios; antes, en las versiones anteriores.
+// La versión con que se dio de alta el documento (o su texto original, si su
+// historia está completa): de ahí en adelante su historia está en sus
+// cambios; antes, en las versiones anteriores.
 const versionDeAlta = (minimo) => {
   const alta = minimo.cambios.at(-1);
   return alta?.publicacion?.at(-1) ?? alta?.dia ?? null;
@@ -162,7 +165,7 @@ export async function articuloEnFecha(env, doc, pedido, fecha) {
   if (alta && fecha >= alta) {
     if (!a) return { minimo, falta: `${minimo.nombre} no tiene un artículo «${pedido}» en su texto vigente.` };
     const cs = a.cambios.map((i) => minimo.cambios[i]);
-    const posterior = cs.filter((c) => c.tipo === "reforma" && (c.publicacion?.at(-1) ?? c.dia) > fecha).at(-1);
+    const posterior = cs.filter((c) => CAMBIAN_LA_LEY.includes(c.tipo) && (c.publicacion?.at(-1) ?? c.dia) > fecha).at(-1);
     if (!posterior) {
       const d = datosArticulo(minimo, a);
       const version = minimo.cambios.find((c) => c.publicacion?.length)?.publicacion.at(-1) ?? null;
@@ -170,7 +173,14 @@ export async function articuloEnFecha(env, doc, pedido, fecha) {
     }
     // Lo reformó después una reforma registrada: su texto de entonces es el
     // del commit anterior a ella, que está en GitHub.
-    const previo = minimo.cambios[minimo.cambios.indexOf(posterior) + 1];
+    const publicado = (c) => c.publicacion?.at(-1) ?? c.dia;
+    // Con la historia completa, cada commit lleva la fecha de su publicación:
+    // el texto de un día es el del último commit publicado hasta entonces.
+    const completa = Boolean(minimo.historia_completa_desde);
+    if (completa && !cs.some((c) => publicado(c) <= fecha)) {
+      return { minimo, falta: `El artículo «${pedido}» de ${minimo.nombre} aún no existía el ${fecha}.` };
+    }
+    const previo = completa ? minimo.cambios.find((c) => publicado(c) <= fecha) : minimo.cambios[minimo.cambios.indexOf(posterior) + 1];
     return {
       minimo,
       datos: {
@@ -178,10 +188,14 @@ export async function articuloEnFecha(env, doc, pedido, fecha) {
         origen: "commit",
         version: previo.publicacion?.at(-1) ?? previo.dia,
         commit: previo.sha,
+        verificacion: previo.verificacion,
         texto_url: `https://raw.githubusercontent.com/OpenCodice/${minimo.repo}/${previo.sha}/${minimo.carpeta}${a.clave}.md`,
         nota: NOTA,
       },
     };
+  }
+  if (minimo.historia_completa_desde) {
+    return { minimo, falta: `El texto de ${minimo.nombre} empieza con su publicación original, el ${minimo.historia_completa_desde}.` };
   }
   const h = minimo.anteriores ? await anterioresDe(env, minimo.documento) : null;
   if (!h) return { minimo, falta: `De ${minimo.nombre} no se conservan versiones anteriores a su alta${alta ? ` (versión del ${alta})` : ""}.` };
@@ -247,6 +261,8 @@ export function datosHistoria(minimo, a, anteriores = []) {
     url: urlArticulo(minimo.documento, a.clave),
     ultima_reforma: a.ultima_reforma ?? null,
     reformas_segun_notas: a.reformas_segun_notas ?? null,
+    reformas: a.reformas,
+    historia_completa_desde: minimo.historia_completa_desde,
     cambios: a.cambios.map((i) => {
       const c = minimo.cambios[i];
       return { ...c, texto_en_esa_version: `${urlArticulo(minimo.documento, a.clave)}@${corto(c.sha)}` };
@@ -262,9 +278,18 @@ const NOMBRE_CLASE = {
   retiro: "Retiro",
   metadatos: "Metadatos",
   ajuste: "Ajuste inicial",
+  erratas: "Fe de erratas",
 };
+const NOMBRE_VERIFICACION = { extraido: "texto extraído del PDF consolidado", reconstruido: "texto reconstruido decreto por decreto" };
 
 export function lineaCambio(c, extra = "") {
+  // En un documento con su historia completa, el día del cambio ya es el de
+  // su publicación, y el alta es su texto original.
+  if (c.verificacion) {
+    const nombre = c.nombre ?? (c.tipo === "alta" ? "Texto original" : (NOMBRE_CLASE[c.clase] ?? c.tipo));
+    const datos = [c.medio, c.decretos?.length ? `${c.tipo === "erratas" ? "del " : ""}decreto ${c.decretos.join(", ")}` : "", c.tipo === "alta" && c.verificacion === "reconstruido" ? "" : (NOMBRE_VERIFICACION[c.verificacion] ?? c.verificacion)].filter(Boolean);
+    return `- ${c.dia} · ${nombre} (${datos.join(", ")}) · [bitácora](${c.bitacora})${extra}`;
+  }
   const pub = c.publicacion?.length ? ` (${c.medio ?? "publicación"} ${c.publicacion.join(", ")})` : "";
   return `- ${c.dia} · ${NOMBRE_CLASE[c.clase] ?? c.tipo}${pub} · [bitácora](${c.bitacora})${extra}`;
 }
@@ -285,13 +310,26 @@ ${anteriores.map((v) => `- ${v.publicacion} · ${v.retirado ? "ya no está en es
 
 ${h.cambios.map((c) => lineaCambio(c, ` · [texto en esa versión](${c.texto_en_esa_version})`)).join("\n") || "Sin cambios registrados."}
 ${previas}
-La historia de cada documento en OpenCodice empieza en su alta. Las reformas anteriores no están como commits; sus fechas están en las notas del texto (por ejemplo _Párrafo reformado DOF 07-10-2026_)${h.ultima_reforma ? ` y la más reciente según esas notas es del ${h.ultima_reforma}` : ""}.${h.reformas_segun_notas?.length ? ` Las notas de su texto vigente anotan ${h.reformas_segun_notas.length === 1 ? "una fecha" : `${h.reformas_segun_notas.length} fechas`} de reforma: ${h.reformas_segun_notas.join(", ")}. Una nota que la reforma siguiente sustituyó ya no está en el texto, así que pueden faltar fechas.` : ""} Lo que cambió en cada reforma, con la diferencia de su texto y su proceso legislativo, está en su página de la bitácora (detalle_cambio en el MCP).
+${minimo.historia_completa_desde ? cierreCompleta(minimo, h) : cierreDesdeAlta(h)}
 `;
+}
+
+// De dónde sale lo que se sabe de las reformas de un artículo, según si la
+// historia de su documento está completa o empieza en su alta.
+function cierreCompleta(minimo, h) {
+  const n = h.reformas?.length ?? 0;
+  return `Este documento tiene su historia completa desde su texto original, publicado el ${minimo.historia_completa_desde}: cada reforma y cada fe de erratas es un commit, con la fecha de su publicación.${n ? ` Este artículo tiene ${n === 1 ? "una fecha" : `${n} fechas`} de reforma: ${h.reformas.join(", ")}.` : " Este artículo no se ha reformado."} El texto de una fecha sale del PDF consolidado de la Cámara de Diputados cuando lo hay; si no, se reconstruyó aplicando cada decreto sobre una transcripción pública, cotejada contra el decreto, y cada cambio dice cuál de los dos. Lo que cambió en cada reforma, con la diferencia de su texto, su decreto y su proceso legislativo, está en su página de la bitácora (detalle_cambio en el MCP).`;
+}
+
+function cierreDesdeAlta(h) {
+  return `La historia de cada documento en OpenCodice empieza en su alta. Las reformas anteriores no están como commits; sus fechas están en las notas del texto (por ejemplo _Párrafo reformado DOF 07-10-2026_)${h.ultima_reforma ? ` y la más reciente según esas notas es del ${h.ultima_reforma}` : ""}.${h.reformas_segun_notas?.length ? ` Las notas de su texto vigente anotan ${h.reformas_segun_notas.length === 1 ? "una fecha" : `${h.reformas_segun_notas.length} fechas`} de reforma: ${h.reformas_segun_notas.join(", ")}. Una nota que la reforma siguiente sustituyó ya no está en el texto, así que pueden faltar fechas.` : ""} Lo que cambió en cada reforma, con la diferencia de su texto y su proceso legislativo, está en su página de la bitácora (detalle_cambio en el MCP).`;
 }
 
 // Las fechas de 1917 de la Constitución son su publicación original, no
 // reformas (la misma regla de `scripts/lib/vida.mjs`).
 const ANTES_DE_REFORMAS = "1918-01-01";
+const NOTA_REFORMAS_DEL_HISTORIAL =
+  "Cuenta las reformas del historial del documento, que está completo desde su publicación original: una fecha es un día de publicación en el periódico oficial (dos decretos del mismo día cuentan una vez). Las fes de erratas no se cuentan.";
 const NOTA_REFORMAS_POR_ANIO =
   "Cuenta las fechas de reforma que anotan las notas del texto vigente de cada artículo: una fecha es un día de publicación en el periódico oficial (casi siempre un decreto; dos decretos del mismo día cuentan una vez), y la nota que una reforma posterior sustituyó ya no se cuenta, así que los años lejanos pueden quedar cortos.";
 
@@ -300,7 +338,7 @@ const NOTA_REFORMAS_POR_ANIO =
 export function reformasPorAnio(indice) {
   const porAnio = new Map();
   for (const a of indice.articulos) {
-    for (const f of a.reformas_segun_notas ?? []) {
+    for (const f of a.reformas ?? a.reformas_segun_notas ?? []) {
       if (indice.documento === "cpeum" && f < ANTES_DE_REFORMAS) continue;
       const y = Number(f.slice(0, 4));
       if (!porAnio.has(y)) porAnio.set(y, { fechas: new Set(), articulos: new Set() });
@@ -317,14 +355,17 @@ export function reformasPorAnio(indice) {
     fechas: fechas.length,
     desde: fechas[0] ?? null,
     hasta: fechas.at(-1) ?? null,
-    nota: NOTA_REFORMAS_POR_ANIO,
+    origen: indice.historia_completa_desde ? "historial" : "notas",
+    nota: indice.historia_completa_desde ? NOTA_REFORMAS_DEL_HISTORIAL : NOTA_REFORMAS_POR_ANIO,
     bitacora: `${SITIO}/bitacora/${indice.documento}/`,
     anios,
   };
 }
 
 export function mdReformasPorAnio(r) {
-  if (!r.anios.length) return `Las notas del texto vigente de ${r.nombre} no anotan ninguna fecha de reforma. Sus cambios registrados: ${r.bitacora}\n`;
+  if (!r.anios.length) {
+    return `${r.origen === "historial" ? `El historial de ${r.nombre} no tiene` : `Las notas del texto vigente de ${r.nombre} no anotan`} ninguna fecha de reforma. Sus cambios registrados: ${r.bitacora}\n`;
+  }
   return `# Reformas por año: ${r.nombre}
 
 ${r.fechas === 1 ? "1 fecha de reforma" : `${r.fechas} fechas de reforma`} entre ${r.desde} y ${r.hasta}. ${r.nota}
@@ -335,7 +376,12 @@ Todas sus reformas, una por una: ${r.bitacora}
 `;
 }
 
+// Las fechas de reforma de un artículo: de su historial, si está completo, o
+// de las notas de su texto.
+const fechasDe = (a) => a.reformas ?? a.reformas_segun_notas;
+
 export function mdIndice(indice) {
+  const completa = indice.historia_completa_desde ?? null;
   const lineas = [];
   let lugar;
   for (const a of indice.articulos) {
@@ -343,13 +389,17 @@ export function mdIndice(indice) {
       lugar = a.ubicacion;
       lineas.push(`\n## ${lugar}\n`);
     }
-    const n = a.reformas_segun_notas?.length;
-    lineas.push(`- [${a.etiqueta}](${a.url})${a.derogado ? " (derogado)" : ""}${n ? ` · ${n === 1 ? "1 reforma" : `${n} reformas`} según sus notas, la última ${a.reformas_segun_notas.at(-1)}` : ""}`);
+    const fs = fechasDe(a);
+    const n = fs?.length;
+    lineas.push(`- [${a.etiqueta}](${a.url})${a.derogado ? " (derogado)" : ""}${n ? ` · ${n === 1 ? "1 reforma" : `${n} reformas`}${completa ? "" : " según sus notas"}, la última ${fs.at(-1)}` : ""}`);
   }
-  const conNotas = indice.articulos.filter((a) => a.reformas_segun_notas?.length).sort((x, y) => y.reformas_segun_notas.length - x.reformas_segun_notas.length);
-  const masReformados = conNotas.length
-    ? `\n## Artículos con más reformas según las notas de su texto\n\n${conNotas.slice(0, 15).map((a) => `${sinPunto(a.etiqueta)} (${a.reformas_segun_notas.length})`).join(", ")}. Cuenta las fechas de reforma que anota el texto vigente de cada artículo, desde su publicación; una nota que una reforma posterior sustituyó ya no se cuenta. Las fechas de cada uno, en el JSON (\`reformas_segun_notas\`) y en historia_articulo.\n`
-    : "";
+  const conNotas = indice.articulos.filter((a) => fechasDe(a)?.length).sort((x, y) => fechasDe(y).length - fechasDe(x).length);
+  const mas = conNotas.slice(0, 15).map((a) => `${sinPunto(a.etiqueta)} (${fechasDe(a).length})`).join(", ");
+  const masReformados = !conNotas.length
+    ? ""
+    : completa
+      ? `\n## Artículos con más reformas\n\n${mas}. Cuenta las fechas de reforma de cada artículo en el historial del documento, completo desde su texto original (${completa}); las fes de erratas no se cuentan. Las fechas de cada uno, en el JSON (\`reformas\`) y en historia_articulo.\n`
+      : `\n## Artículos con más reformas según las notas de su texto\n\n${mas}. Cuenta las fechas de reforma que anota el texto vigente de cada artículo, desde su publicación; una nota que una reforma posterior sustituyó ya no se cuenta. Las fechas de cada uno, en el JSON (\`reformas_segun_notas\`) y en historia_articulo.\n`;
   const ultimos = indice.cambios.filter((c) => c.clase !== "metadatos" && c.clase !== "ajuste").slice(0, 5);
   return `${yaml({
     documento: indice.documento,
@@ -361,6 +411,7 @@ export function mdIndice(indice) {
     fuente: indice.fuente,
     version_pdf: indice.version_pdf,
     versiones_anteriores: indice.anteriores ? `${indice.anteriores.versiones}, de ${indice.anteriores.desde} a ${indice.anteriores.hasta}` : null,
+    historia_completa_desde: completa,
     texto: `${SITIO}/ley/${indice.documento}.md`,
     json: `${SITIO}/ley/${indice.documento}.json`,
     historia: `${SITIO}/bitacora/${indice.documento}/`,

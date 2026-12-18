@@ -46,6 +46,8 @@ const ubicacion = (e) =>
     .map((x) => x.trim())
     .join(" / ") || null;
 
+// `dia`: cuándo se registró o, en un documento con su historia completa,
+// cuándo se publicó; esos cambios llevan además su nivel de verificación.
 const cambioCorto = (c) => ({
   sha: c.sha,
   tipo: c.tipo,
@@ -53,6 +55,9 @@ const cambioCorto = (c) => ({
   dia: c.dia,
   publicacion: c.publicaciones,
   medio: c.medio,
+  nombre: c.nombrePropio ?? undefined,
+  decretos: c.decretos?.length ? c.decretos : undefined,
+  verificacion: c.verificacion ?? undefined,
   bitacora: `${SITIO}/bitacora/${c.documento}/${c.id}`,
 });
 
@@ -136,9 +141,11 @@ function armar(d, repo, a, rutas, blobs) {
     }
   }
 
-  // Las fechas de reforma que anotan las notas del texto vigente de cada
-  // artículo (metadata/reformas.json): su historia anterior al alta, que no
-  // está como commits. Las de 1917 de la Constitución son su publicación.
+  // Las fechas de reforma de cada artículo. Si la historia del documento
+  // está completa, son las de sus commits de reforma (`reformas`); si no, las
+  // que anotan las notas de su texto vigente (metadata/reformas.json,
+  // `reformas_segun_notas`): su historia anterior al alta, que no está como
+  // commits. Las de 1917 de la Constitución son su publicación.
   const fechas = new Map();
   for (const r of d.reformasAnteriores ?? []) {
     if (r.fecha < "1918-01-01") continue;
@@ -157,7 +164,7 @@ function armar(d, repo, a, rutas, blobs) {
       ubicacion: ubicacion(e),
       derogado: e.derogado === true || undefined,
       ultima_reforma: e.ultima_reforma ?? undefined,
-      reformas_segun_notas: fechas.get(k)?.sort() ?? (d.reformasAnteriores ? [] : undefined),
+      [d.linea ? "reformas" : "reformas_segun_notas"]: fechas.get(k)?.sort() ?? (d.reformasAnteriores ? [] : undefined),
       url: `${SITIO}/ley/${d.clave}/${k}`,
       cambios: tocan.get(k) ?? [],
       texto: t,
@@ -181,6 +188,8 @@ function armar(d, repo, a, rutas, blobs) {
     version_pdf: idx?.version ?? null,
     vigencia: idx?.vigente_desde ? { desde: idx.vigente_desde, hasta: idx.vigente_hasta ?? null } : null,
     tambien_en: otros.length ? otros : undefined,
+    // Su historial es completo desde su texto original, publicado ese día.
+    historia_completa_desde: d.linea ? d.cambios.at(-1).dia : undefined,
     github: `https://github.com/${ORG}/${repo}/tree/main/${base}`,
     articulos,
     cambios: cambios.map(cambioCorto),
@@ -317,6 +326,7 @@ export function fichaCatalogo({ indice: i }) {
     ultimo_cambio: ultimo ? { tipo: ultimo.tipo, dia: ultimo.dia, publicacion: ultimo.publicacion } : null,
     // Cuántas versiones anteriores a su alta se conservan y de qué fechas.
     versiones_anteriores: i.anteriores ?? null,
+    historia_completa_desde: i.historia_completa_desde,
     url: `${SITIO}/ley/${i.documento}`,
     texto: `${SITIO}/ley/${i.documento}.md`,
     historia: `${SITIO}/bitacora/${i.documento}/`,

@@ -24,7 +24,7 @@ import {
   anclaTip,
 } from "./lib/comun.mjs";
 import { SEMANAS, inicioActividad } from "./lib/datos.mjs";
-import { DIAS_ATRASO, FALLAS, ESTILO_SALUD, fechaCorrida, salud, insignia, cambios } from "./lib/resumen.mjs";
+import { DIAS_ATRASO, FALLAS, ESTILO_SALUD, fechaCorrida, salud, insignia, cambios, publicadoEl } from "./lib/resumen.mjs";
 import { clasesPorSha } from "./bitacora.mjs";
 import { mapa } from "./lib/cuadros.mjs";
 import { htmlSupervisor } from "../public/supervisor.js";
@@ -438,18 +438,19 @@ function seccionPublicado(actividad, bitacora) {
   const cuenta = (clave) => publicados.filter((c) => c.tipo.clave === clave).length;
   const cifras = [
     [cuenta("reforma"), "reforma incorporada", "reformas incorporadas"],
+    ...(cuenta("erratas") ? [[cuenta("erratas"), "fe de erratas", "fes de erratas"]] : []),
     [cuenta("correccion"), "corrección de extracción", "correcciones de extracción"],
     [cuenta("alta"), "alta de documento", "altas de documentos"],
     [cuenta("retiro"), "retiro de documento", "retiros de documentos"],
     [cuenta("ajuste"), "ajuste inicial", "ajustes iniciales"],
     [cuenta("metadatos"), "cambio de metadatos", "cambios de metadatos"],
   ];
-  const enLista = ["reforma", "correccion"];
+  const enLista = ["reforma", "erratas", "correccion"];
   // Hay un commit por documento y las altas y retiros (con sus ajustes
   // iniciales) llegan por cientos al incorporar un corpus: taparían la lista,
   // así que basta con su cifra. Los cambios de metadatos no tocan el texto.
   const filas = publicados.filter((c) => enLista.includes(c.tipo.clave)).slice(0, PUBLICADOS_MAX).map((c) => [
-    momentoCorto(c.fecha),
+    publicadoEl(c) ? `<time datetime="${esc(publicadoEl(c))}">${esc(publicadoEl(c))}</time>` : momentoCorto(c.fecha),
     `<span class="tipo t-${c.tipo.clave}">${esc(c.tipo.nombre)}</span>`,
     `<a href="${esc(c.url)}">${esc(c.titulo)}</a>`,
   ]);

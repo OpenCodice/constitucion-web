@@ -198,7 +198,18 @@ export function cadenaDe(m, p, cambio, { articulos = "", registro = "" } = {}) {
   });
   pasos.push(
     cambio.sha
-      ? { clave: "commit", titulo: "Texto vigente", fecha: cambio.dia, enlace: "#articulos", quien: `<code>${esc(cambio.sha.slice(0, 7))}</code>`, dato: articulos, registro: true }
+      ? {
+          clave: "commit",
+          titulo: "Texto vigente",
+          // En una línea del tiempo el commit no tiene día de registro: el eje
+          // termina en el DOF.
+          fecha: cambio.linea ? null : cambio.dia,
+          sinFecha: cambio.linea ? "en el historial" : null,
+          enlace: "#articulos",
+          quien: `<code>${esc(cambio.sha.slice(0, 7))}</code>`,
+          dato: articulos,
+          registro: true,
+        }
       : { clave: "commit", titulo: "Texto vigente", fecha: null, quien: "", dato: registro, registro: true },
   );
 
@@ -258,7 +269,7 @@ export function htmlCadena(cad, sufijo = "") {
       return `<li class="${clases}">
 <span class="gap">${s.fecha ? gap(s.dias) : ""}</span>
 <span class="nodo" aria-hidden="true"></span>
-<span class="f">${s.fecha ? `<time datetime="${esc(s.fecha)}">${fechaCorta(s.fecha, conAño)}</time>` : s.registro ? "sin commit" : "sin fecha"}</span>
+<span class="f">${s.fecha ? `<time datetime="${esc(s.fecha)}">${fechaCorta(s.fecha, conAño)}</time>` : s.registro ? (s.sinFecha ?? "sin commit") : "sin fecha"}</span>
 ${titulo}
 ${s.mini ? `<span class="mini-h">${s.mini}</span>` : ""}
 ${s.quien ? `<span class="q">${s.quien}</span>` : ""}

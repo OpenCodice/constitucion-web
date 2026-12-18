@@ -17,14 +17,14 @@ Cómo usarlo:
 - Un tema («¿qué dice la ley sobre el matrimonio entre personas del mismo sexo?», «¿qué se ha propuesto sobre X?»): tema reúne en una respuesta los artículos vigentes, las iniciativas con su desenlace, las votaciones y quién las presentó. Es literal, así que repítelo con las palabras que usaría la ley o una iniciativa («matrimonio igualitario», «matrimonio mismo sexo», «matrimonio dos personas», «matrimonio hombre mujer») y luego leer_articulo para el texto. buscar hace lo mismo sin agrupar, con filtros por tipo, documento y ámbito.
 - Una ley: buscar_documentos da su clave (cpeum, lft, lgs, jalisco/constitucion…); indice_documento, sus artículos; leer_articulo, el texto.
 - Qué cambió en la última reforma de una ley: detalle_cambio (diff de cada artículo y su proceso legislativo).
-- Qué decía un artículo en una fecha pasada: leer_articulo con \`fecha\`. De las leyes federales y la Constitución se conservan versiones desde 2006, no todas las reformas: la respuesta dice de qué versión es el texto, y historia_articulo lista las versiones en que cambió.
+- Qué decía un artículo en una fecha pasada: leer_articulo con \`fecha\`. De un documento con su historia completa (\`historia_completa_desde\` en su índice) hay texto de cualquier fecha desde su publicación original; de los demás, en las leyes federales y la Constitución, se conservan versiones desde 2006, no todas las reformas. La respuesta dice de qué versión es el texto, y historia_articulo lista las versiones en que cambió.
 - Votaciones controvertidas: votaciones con orden «division». Las leyes con más votaciones divididas: votaciones_por_ley.
 - Quién votó qué: votacion (con el id que da votaciones) lista el voto de cada legislador; votos_legislador, las votaciones de una persona.
 - Lo que presentó un legislador, las iniciativas sobre una ley o todas las de un tema («Salud», «Seguridad Pública»: la clasificación del SIL, que no depende de las palabras del título): asuntos (con autor, documento, tema, texto o fechas).
 - Legisladores más ausentes: legisladores con orden «ausencia».
 - Una gráfica: votacion, votaciones_por_ley y reformas_por_anio se muestran dibujadas en los clientes que admiten vistas. Para dibujar tú cualquier otra cosa, pide los datos con \`formato\` «json» y grafica solo esas cifras.
 - Las listas vienen por páginas: la respuesta dice cuántas hay y \`pagina\` pide la siguiente. Cada herramienta acepta \`formato\`: «json» devuelve los mismos datos estructurados en vez de Markdown.
-- Los datos tienen principio: el registro de cada ley empieza en su alta en OpenCodice (cambios_recientes lo dice) y los del Congreso cubren solo el periodo que cada respuesta indica. Que no haya registro no significa que no haya pasado.
+- Los datos tienen principio: el registro de cada ley empieza en su alta en OpenCodice, salvo las que traen su historia completa desde su publicación original (cambios_recientes lo dice) y los del Congreso cubren solo el periodo que cada respuesta indica. Que no haya registro no significa que no haya pasado.
 No es la publicación oficial ni asesoría legal.`;
 
 // En el MCP cada herramienta acepta además \`formato\`; la API elige por Accept.

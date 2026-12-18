@@ -2,7 +2,7 @@
 // status y las últimas reformas salgan de los repos de datos.
 
 import { ORG, REPOS, ICONO, metaSocial, cabecera, pieSitio, tonoMas, esc, numero, plural, lista, fechaLarga, diaMexico, momento } from "./lib/comun.mjs";
-import { ESTILO_SALUD, salud, insignia, cambios } from "./lib/resumen.mjs";
+import { ESTILO_SALUD, salud, insignia, cambios, publicadoEl } from "./lib/resumen.mjs";
 import { nivel, tira, mapa, conLeyes } from "./lib/cuadros.mjs";
 import { ultimasReformas as reformasBitacora } from "./bitacora.mjs";
 
@@ -214,7 +214,7 @@ ${reformas}
     .map(
       (c) => `        <li>
           <a href="${esc(c.url)}">${esc(c.titulo)}</a>
-          <span class="tenue">· incorporada el ${esc(fechaLarga(diaMexico(c.fecha)))}</span>
+          ${publicadoEl(c) ? "" : `<span class="tenue">· incorporada el ${esc(fechaLarga(diaMexico(c.fecha)))}</span>`}
         </li>`,
     )
     .join("\n");

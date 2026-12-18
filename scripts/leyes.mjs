@@ -129,8 +129,9 @@ function indicador(revision) {
     : '<span class="indicador al-dia">Al día</span>';
 }
 
-function cuentaReformas(reformas, { anuales = false } = {}) {
+function cuentaReformas(reformas, { anuales = false, historial = false } = {}) {
   if (reformas == null) return "Sin datos de sus reformas";
+  if (historial) return `${plural(reformas.length, "reforma", "reformas")} en su historial`;
   if (!reformas.length) return anuales ? "" : "Su texto no anota reformas";
   return `${plural(reformas.length, "reforma anotada", "reformas anotadas")} en su texto`;
 }
@@ -143,7 +144,7 @@ function itemDocumento(d, hasta) {
     d.fecha
       ? `${d.anual ? "Versión vigente publicada el" : `Última reforma publicada en ${esc(d.donde)}:`} <span class="fecha">${fechaLarga(d.fecha)}</span>`
       : "Fecha de su última reforma no disponible",
-    cuentaReformas(d.reformas, { anuales: d.anual }),
+    cuentaReformas(d.reformas, { anuales: d.anual, historial: d.historial }),
   ].filter(Boolean);
   const enlaces = [
     `<a href="${esc(d.texto)}">Leer el texto</a>`,
@@ -167,12 +168,17 @@ const sinDatos = (que) =>
 
 function documentosCpeum(cpeum, revision, b) {
   if (!cpeum.ok) return null;
+  // Con su historia completa en la bitácora, sus reformas son sus commits de
+  // reforma (una fecha por decreto), no las fechas que anota su texto.
+  const doc = b?.documentos.get("cpeum");
+  const delHistorial = doc?.linea ? doc.cambios.filter((c) => c.tipo === "reforma").map((c) => c.dia).sort() : null;
   return [
     {
       nombre: "Constitución Política de los Estados Unidos Mexicanos",
       fecha: cpeum.datos.version,
       donde: "el DOF",
-      reformas: cpeum.datos.reformas,
+      reformas: delHistorial ?? cpeum.datos.reformas,
+      historial: Boolean(delHistorial),
       revision: enRevision(revision, REPOS.cpeum, "cpeum"),
       texto: textoEnGitHub(REPOS.cpeum, "articulos"),
       historia: historiaDe(b, "cpeum"),
