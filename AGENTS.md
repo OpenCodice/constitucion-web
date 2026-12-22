@@ -110,7 +110,7 @@ repos de datos en [github.com/OpenCodice](https://github.com/OpenCodice).
   admite 20 mil archivos (100 mil en el plan de pago). La misma ley de
   leyes-federales y fiscal-mexicano (mismo texto) se sirve de leyes-federales.
   Las versiones anteriores al alta (`leerAnteriores`, `archivosAnteriores`,
-  de `d.versiones` de la bitácora y el clon de `historico`): por artículo,
+  de `d.versiones` de la bitácora y los tags de `leyes-federales`): por artículo,
   una línea de tiempo [posición de la versión, texto] cada vez que su archivo
   cambió; `null` si esa versión lo retiró y `true` si desde ahí su texto ya
   es el vigente, que no se repite (casi todos los de la primera versión).
