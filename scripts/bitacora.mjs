@@ -44,7 +44,7 @@ import {
   tabla,
   documento as paginaHtml,
 } from "./lib/comun.mjs";
-import { TIPOS_DOCUMENTO, DIFERENCIAS_MAX, REPO_HISTORICO, articulosDe, dirMetadata, esLinea } from "./lib/historial.mjs";
+import { TIPOS_DOCUMENTO, DIFERENCIAS_MAX, REPO_HISTORICO, REPO_VERSIONES, articulosDe, dirMetadata, esLinea } from "./lib/historial.mjs";
 import { diferenciaArticulo, diferenciaTexto, encabezado } from "./lib/diferencias.mjs";
 import { vinculosDe } from "./lib/vinculos.mjs";
 import { urlVotacion, urlLegislador, urlExpediente, urlSilExpediente } from "./lib/congreso.mjs";
@@ -262,7 +262,7 @@ export function modelo(historial) {
 // sus cambios (la misma (Documento, Publicacion) no sale dos veces). No
 // entran en `cambios`: no las verificó la vigilancia y no cuentan como
 // reformas registradas. Su página se nombra por su fecha de publicación,
-// porque las ramas del histórico se regeneran y sus sha cambian.
+// porque los tags de versión se regeneran y sus sha cambian.
 function versionesAnteriores(historico, documentos) {
   const versiones = [];
   for (const d of documentos.values()) d.versiones = [];
@@ -1076,7 +1076,7 @@ function fichaCambio(c) {
 }
 
 // La ficha de una versión del histórico: de dónde salió y con qué se leyó.
-// El commit se enlaza, pero no es referencia: la rama se puede regenerar.
+// El commit se enlaza, pero no es referencia: el tag se puede regenerar.
 function fichaVersion(c) {
   const filas = [
     ["Tipo", 'Versión anterior <span class="tenue">· texto reconstruido de una copia archivada del PDF oficial</span>'],
@@ -1091,8 +1091,8 @@ function fichaVersion(c) {
     filas.push(["Extractor", `<a href="${esc(`https://github.com/${repoExt}/tree/${ver}`)}"><code>${esc(c.extractor)}</code></a>`]);
   }
   filas.push([
-    "En el histórico",
-    `<a href="${esc(gh(c.repo, `/commits/${c.documento}`))}">rama <code>${esc(c.documento)}</code></a>, <a href="${esc(urlCommit(c))}">commit <code>${esc(c.sha.slice(0, 9))}</code></a> <span class="tenue">(la rama se puede regenerar: la referencia es el documento y su fecha de publicación)</span>`,
+    "En git",
+    `<a href="${esc(gh(c.repo, `/commits/${c.tag}`))}">tag <code>${esc(c.tag)}</code></a>, <a href="${esc(urlCommit(c))}">commit <code>${esc(c.sha.slice(0, 9))}</code></a> <span class="tenue">(el tag se puede regenerar: la referencia es el documento y su fecha de publicación)</span>`,
   ]);
   return `<dl class="ficha">\n${filas.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("\n")}\n</dl>`;
 }
@@ -1116,7 +1116,7 @@ function seccionArticulos(c) {
   <a href="${esc(gh(c.repo, `/tree/${c.sha}/${c.documento}`))}">GitHub</a>.
 </p>`;
   }
-  const rama = c.tipo === "version" ? c.documento : "main";
+  const rama = c.tipo === "version" ? c.tag : "main";
   if (c.tipo === "alta" || c.tipo === "retiro") {
     const { ruta } = textoVigente({ ...c.doc, repos: new Set([c.repo]) });
     const rev = c.tipo === "retiro" ? `${c.sha}^` : c.sha;
@@ -1605,7 +1605,7 @@ function seccionVersiones(d) {
 <p>
   ${plural(d.versiones.length, "versión", "versiones")} del texto, de ${fechaLarga(d.versiones.at(-1).dia)} a ${fechaLarga(d.versiones[0].dia)},
   reconstruidas de las copias del PDF oficial que guardó el Internet Archive
-  (<a href="${esc(gh(REPO_HISTORICO, `/tree/${d.clave}`))}">rama <code>${esc(d.clave)}</code> de historico</a>). Solo están
+  (<a href="${esc(gh(REPO_VERSIONES, `/commits/${d.versiones[0].tag}`))}">tags <code>${esc(d.clave)}/…</code> de ${REPO_VERSIONES}</a>). Solo están
   las versiones de las que se conserva una copia: entre dos de ellas puede haber más de una reforma.
 </p>
 <ul class="cambios">
@@ -1940,7 +1940,7 @@ function cambiosJson(m, generada) {
           commit: urlCommit(c),
           ...datosLinea(c),
         })),
-      nota_versiones: "Versiones anteriores al alta de cada documento, del repositorio historico: texto reconstruido de copias archivadas del PDF oficial, no verificado por la vigilancia. Su llave es (documento, publicacion): las ramas de historico se regeneran y sus sha cambian.",
+      nota_versiones: "Versiones anteriores al alta de cada documento, de los tags {documento}/{publicacion} del repositorio leyes-federales: texto reconstruido de copias archivadas del PDF oficial, no verificado por la vigilancia. Su llave es (documento, publicacion): un tag se puede regenerar y su sha cambia.",
       versiones: (m.versiones ?? [])
         .slice()
         .sort((a, b) => b.dia.localeCompare(a.dia) || a.documento.localeCompare(b.documento))
@@ -2271,7 +2271,7 @@ ${
     ? `
 ## Versiones anteriores a su alta
 
-Reconstruidas de las copias del PDF oficial que guardó el Internet Archive (repositorio historico, rama ${d.clave}). Solo las versiones de las que se conserva una copia.
+Reconstruidas de las copias del PDF oficial que guardó el Internet Archive (repositorio ${REPO_VERSIONES}, tags ${d.clave}/{fecha}). Solo las versiones de las que se conserva una copia.
 
 ${d.versiones.map((c) => lineaMd(c, false)).join("\n")}
 `

@@ -365,14 +365,18 @@ async function leerRepo(repo) {
   };
 }
 
-// ------------------------------------------------------------------ histórico
-// `historico` guarda las versiones anteriores de cada ley: una rama por
-// documento y un commit por versión (`Tipo: version`), con los artículos en
-// `{documento}/{clave}.md` en todas las ramas. Sus ramas se regeneran, así
-// que un sha de ahí no es referencia estable: la llave de una versión es
-// (Documento, Publicacion).
+// ------------------------------------------------------------------ versiones anteriores
+// La historia de cada ley federal son sus tags `{documento}/{fecha}` en
+// `leyes-federales`: una cadena de commits por ley, un tag por versión. Las
+// versiones que salen de una copia archivada del PDF (`Verificacion:
+// archivado`) son las anteriores a su alta. Un tag se puede regenerar, así
+// que el sha de una versión no es referencia estable: su llave es
+// (Documento, Publicacion), que es también el nombre de su tag.
 
+// Llave de las versiones en lo que devuelve `leerHistorial`.
 export const REPO_HISTORICO = "historico";
+export const REPO_VERSIONES = "leyes-federales";
+const TAG_VERSION = /^refs\/tags\/.+\/\d{4}-\d\d-\d\d$/;
 
 // Artículos de una versión de los que se lee el texto para su diferencia; una
 // reedición del PDF toca cientos y la página solo muestra los primeros.
@@ -383,28 +387,19 @@ let historico;
 export const clonHistorico = () => (historico ??= abrirHistorico());
 
 async function abrirHistorico() {
-  if (process.env.REPOS_DATOS) {
-    const dir = join(process.env.REPOS_DATOS, REPO_HISTORICO);
-    if (!(await existe(dir))) throw new Error(`no existe ${dir}`);
-    return { dir, ramas: "refs/remotes/origin/" };
-  }
-  const dir = join(DATOS, `${REPO_HISTORICO}.git`);
-  if (await existe(dir)) {
-    await git(dir, ["fetch", "--quiet", "--prune", "origin", "+refs/heads/*:refs/heads/*"]);
-  } else {
-    await mkdir(DATOS, { recursive: true });
-    await git(DATOS, ["clone", "--quiet", "--bare", `https://github.com/${ORG}/${REPO_HISTORICO}`, dir]);
-  }
-  return { dir, ramas: "refs/heads/" };
+  const { dir } = await clon(REPO_VERSIONES);
+  // El clon de un repo de datos solo trae `main`; los tags se piden aparte.
+  if (!process.env.REPOS_DATOS) await git(dir, ["fetch", "--quiet", "--prune", "origin", "+refs/tags/*:refs/tags/*"]);
+  return { dir };
 }
 
 async function leerHistorico() {
-  const { dir, ramas } = await clonHistorico();
-  const refs = (await git(dir, ["for-each-ref", "--format=%(refname)", ramas]))
+  const { dir } = await clonHistorico();
+  const refs = (await git(dir, ["for-each-ref", "--format=%(refname)", "refs/tags"]))
     .toString("utf8")
     .split("\n")
-    .filter((r) => r && !/\/(main|HEAD)$/.test(r));
-  if (!refs.length) return { repo: REPO_HISTORICO, commits: [] };
+    .filter((r) => TAG_VERSION.test(r));
+  if (!refs.length) return { repo: REPO_VERSIONES, commits: [] };
   const log = await git(dir, [
     "log",
     "--no-merges",
@@ -413,7 +408,11 @@ async function leerHistorico() {
     "--format=%x1e%H%x1f%P%x1f%cI%x1f%s%x1f%b%x1f%(trailers:only,unfold)",
     ...refs,
   ]);
-  const commits = parsearLog(log.toString("utf8"), REPO_HISTORICO).filter((c) => c.documento && c.tipo === "version");
+  // En la cadena de una ley, lo que una versión quita es un archivo que ya
+  // no está en esa copia, no un artículo derogado.
+  const commits = parsearLog(log.toString("utf8"), REPO_VERSIONES)
+    .filter((c) => c.documento && c.verificacion === "archivado" && c.publicaciones.length)
+    .map((c) => ({ ...c, tipo: "version", verificacion: null, retirados: c.derogados, derogados: [], tag: `${c.documento}/${c.publicaciones.at(-1)}` }));
   const ruta = (c, clave) => `${c.documento}/${clave}.md`;
   const pedidos = [];
   for (const c of commits) {
@@ -431,7 +430,7 @@ async function leerHistorico() {
       c.textos[clave] = { ruta: r, antes: blobs.get(`${c.padre}:${r}`) ?? null, despues: blobs.get(`${c.sha}:${r}`) ?? null };
     }
   }
-  return { repo: REPO_HISTORICO, commits };
+  return { repo: REPO_VERSIONES, commits };
 }
 
 // { [repo]: { ok, datos: { repo, cabeza, commits, nombres } } }, más

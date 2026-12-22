@@ -66,7 +66,7 @@ for (const d of corpus.documentos) {
     await escribir(archivosAnteriores(d.clave, a), 8);
     anteriores++;
   } catch (e) {
-    corpus.fallas.push({ repo: "historico", error: e.message });
+    corpus.fallas.push({ repo: "leyes-federales (versiones)", error: e.message });
     break;
   }
 }
